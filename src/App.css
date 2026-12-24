@@ -1,0 +1,92 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    "Liberation Mono", "Courier New", monospace;
+
+  --color-brand: #0f172a;
+  --color-accent: #2563eb;
+}
+
+@layer base {
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    @apply bg-slate-50 text-slate-900 font-sans antialiased;
+    overscroll-behavior-y: none;
+  }
+}
+
+.mobile-container {
+  @apply max-w-md mx-auto bg-white shadow-xl relative flex flex-col;
+  min-height: 100dvh;
+  height: 100dvh;
+  padding-top: env(safe-area-inset-top);
+}
+
+.safe-bottom-nav {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+.nav-item {
+  @apply flex flex-col items-center justify-center p-2 text-slate-500 transition-colors;
+}
+
+.nav-item.active {
+  @apply text-blue-600;
+}
+
+.hide-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes popIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 140ms ease-out both;
+}
+
+.animate-pop-in {
+  animation: popIn 160ms ease-out both;
+}
+
+.animate-slide-up {
+  animation: slideUp 180ms ease-out both;
+}
