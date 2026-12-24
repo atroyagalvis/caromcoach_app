@@ -1,7 +1,25 @@
 import { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Play, Search, Sparkles, Target, X } from "lucide-react";
-import type { DrillRecommendation, Skill } from "../types.ts";
-import type { CatalogStats } from "../lib/stats.ts";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Play,
+  Search,
+  Sparkles,
+  Target,
+  X,
+} from "lucide-react";
+import {
+  GAME_MODALITIES,
+  type DrillRecommendation,
+  type Skill,
+  type TrainingSession,
+} from "../types.ts";
+import {
+  drillHasModality,
+  drillMatchesModality,
+  type CatalogStats,
+} from "../lib/stats.ts";
+import { getOfflineRecommendations } from "../lib/recommendations.ts";
 import {
   addTrainingSession,
   getDrillInstructionImage,
@@ -9,11 +27,12 @@ import {
 
 interface TrainingSessionViewProps {
   skills: Skill[];
+  sessions: TrainingSession[];
   catalogStats: CatalogStats;
-  recommendations: DrillRecommendation[];
   initialSkillId?: string;
   initialDrillId?: string;
   onComplete: () => Promise<void> | void;
+  onGoToSkills: () => void;
 }
 
 type SortMode = "default" | "success_rate_desc" | "success_rate_asc" | "recent";
@@ -26,12 +45,14 @@ function formatTime(totalSeconds: number): string {
 
 export function TrainingSessionView({
   skills,
+  sessions,
   catalogStats,
-  recommendations,
   initialSkillId,
   initialDrillId,
   onComplete,
+  onGoToSkills,
 }: TrainingSessionViewProps) {
+  const [selectedModality, setSelectedModality] = useState<string>("ALL");
   const [selectedSkillId, setSelectedSkillId] = useState<string | null>(
     initialSkillId ?? null
   );
@@ -53,7 +74,6 @@ export function TrainingSessionView({
   const [suggestionData, setSuggestionData] =
     useState<DrillRecommendation | null>(null);
 
-  // Lazy-loaded instruction image for the active drill only
   const [instructionImage, setInstructionImage] = useState<string | null>(null);
   const [isImageZoomed, setIsImageZoomed] = useState(false);
 
@@ -69,6 +89,46 @@ export function TrainingSessionView({
     }, 1000);
     return () => window.clearInterval(interval);
   }, [isActive, isFinishing]);
+
+  const activeSkills = useMemo(
+    () =>
+      skills
+        .filter((s) => s.archivedAt === null)
+        .map((s) => ({
+          ...s,
+          drills: s.drills.filter((d) => d.archivedAt === null),
+        })),
+    [skills]
+  );
+
+  const untaggedDrillsCount = useMemo(() => {
+    let count = 0;
+    for (const s of activeSkills) {
+      for (const d of s.drills) {
+        if (!drillHasModality(d)) count += 1;
+      }
+    }
+    return count;
+  }, [activeSkills]);
+
+  const modalityFilters = useMemo(() => {
+    const set = new Set<string>(GAME_MODALITIES);
+    for (const s of activeSkills) {
+      for (const d of s.drills) {
+        for (const m of d.modalities) set.add(m);
+      }
+    }
+    return ["ALL", ...Array.from(set)];
+  }, [activeSkills]);
+
+  const scopedRecommendations = useMemo(
+    () =>
+      getOfflineRecommendations(activeSkills, sessions, {
+        count: 3,
+        modality: selectedModality === "ALL" ? null : selectedModality,
+      }),
+    [activeSkills, sessions, selectedModality]
+  );
 
   const activeDrill = useMemo(() => {
     if (!selectedDrillId) return null;
@@ -93,9 +153,22 @@ export function TrainingSessionView({
     };
   }, [isActive, activeDrill]);
 
+  // Only show skills that have at least one eligible (tagged & matching) active drill
+  const eligibleSkills = useMemo(() => {
+    return activeSkills
+      .map((s) => ({
+        ...s,
+        drills: s.drills.filter((d) =>
+          drillMatchesModality(d, selectedModality)
+        ),
+      }))
+      .filter((s) => s.drills.length > 0);
+  }, [activeSkills, selectedModality]);
+
   const sortedSkills = useMemo(() => {
-    return skills.slice().sort((a, b) => {
-      if (skillSortBy === "default") return (b.priority || 0) - (a.priority || 0);
+    return eligibleSkills.slice().sort((a, b) => {
+      if (skillSortBy === "default")
+        return (b.priority || 0) - (a.priority || 0);
       const statsA = catalogStats.skillStats.get(a.id);
       const statsB = catalogStats.skillStats.get(b.id);
       if (skillSortBy === "recent") {
@@ -106,11 +179,11 @@ export function TrainingSessionView({
       }
       return (statsA?.successRate ?? 2) - (statsB?.successRate ?? 2);
     });
-  }, [skills, skillSortBy, catalogStats]);
+  }, [eligibleSkills, skillSortBy, catalogStats]);
 
   const selectedSkill = useMemo(
-    () => skills.find((s) => s.id === selectedSkillId) ?? null,
-    [skills, selectedSkillId]
+    () => eligibleSkills.find((s) => s.id === selectedSkillId) ?? null,
+    [eligibleSkills, selectedSkillId]
   );
 
   const sortedDrills = useMemo(() => {
@@ -139,7 +212,7 @@ export function TrainingSessionView({
   }, [selectedSkill, searchQuery, drillSortBy, catalogStats]);
 
   function handleSuggest() {
-    const top = recommendations[0];
+    const top = scopedRecommendations[0];
     if (!top) return;
     setSelectedSkillId(top.skillId);
     setSelectedDrillId(top.drillId);
@@ -186,7 +259,7 @@ export function TrainingSessionView({
   if (isActive && activeDrill) {
     if (isFinishing) {
       return (
-        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center p-6 bg-slate-950 text-white overflow-y-auto">
+        <div className="fixed inset-0 z-50 safe-fullscreen flex flex-col items-center justify-center p-6 bg-slate-950 text-white overflow-y-auto">
           <div className="w-full max-w-md bg-slate-900 rounded-3xl p-6 border border-slate-800 animate-pop-in">
             <h2 className="text-2xl font-bold mb-6 text-center">
               Session Summary
@@ -225,7 +298,7 @@ export function TrainingSessionView({
 
             <div className="space-y-2 mb-8">
               <label className="text-sm font-medium text-slate-400 block">
-                Notes & Feedback (optional)
+                Notes &amp; Feedback (optional)
               </label>
               <textarea
                 value={notes}
@@ -258,7 +331,7 @@ export function TrainingSessionView({
     }
 
     return (
-      <div className="fixed inset-0 z-50 flex flex-col bg-slate-950 text-white overflow-hidden">
+      <div className="fixed inset-0 z-50 safe-fullscreen flex flex-col bg-slate-950 text-white overflow-hidden">
         <div className="p-4 flex-shrink-0 z-10 relative">
           <button
             type="button"
@@ -271,7 +344,7 @@ export function TrainingSessionView({
 
         {isImageZoomed && instructionImage && (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/95 cursor-zoom-out"
+            className="fixed inset-0 z-50 safe-fullscreen flex items-center justify-center p-4 bg-slate-950/95 cursor-zoom-out"
             onClick={() => setIsImageZoomed(false)}
           >
             <img
@@ -450,7 +523,7 @@ export function TrainingSessionView({
   }
 
   return (
-    <div className="flex-1 p-6 pb-28 space-y-6 flex flex-col overflow-y-auto animate-fade-in">
+    <div className="flex-1 p-6 pb-28 space-y-5 flex flex-col overflow-y-auto animate-fade-in">
       <header className="flex justify-between items-start gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Start Training</h1>
@@ -461,13 +534,55 @@ export function TrainingSessionView({
         <button
           type="button"
           onClick={handleSuggest}
-          disabled={recommendations.length === 0}
+          disabled={scopedRecommendations.length === 0}
           className="flex items-center gap-2 bg-gradient-to-r from-blue-600 to-indigo-600 text-white px-4 py-2 rounded-full text-xs font-bold shadow-md shadow-blue-500/25 active:scale-95 transition disabled:opacity-40 flex-shrink-0"
         >
           <Sparkles className="w-3.5 h-3.5" />
           Suggest Drill
         </button>
       </header>
+
+      {activeSkills.length > 0 && (
+        <div className="flex gap-1.5 overflow-x-auto pb-1 hide-scrollbar">
+          {modalityFilters.map((mod) => (
+            <button
+              key={mod}
+              type="button"
+              onClick={() => {
+                setSelectedModality(mod);
+                setSelectedSkillId(null);
+                setSelectedDrillId(null);
+                setSuggestionData(null);
+              }}
+              className={`whitespace-nowrap px-3 py-1.5 rounded-full text-xs font-bold border transition-colors ${
+                selectedModality === mod
+                  ? "bg-slate-900 text-white border-slate-900"
+                  : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+              }`}
+            >
+              {mod === "ALL" ? "All Modalities" : mod}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {untaggedDrillsCount > 0 && (
+        <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-start gap-2">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+          <span>
+            {untaggedDrillsCount} drill(s) without a mandatory modality tag are
+            ignored. Assign a modality in{" "}
+            <button
+              type="button"
+              onClick={onGoToSkills}
+              className="underline font-bold"
+            >
+              Skills
+            </button>
+            .
+          </span>
+        </div>
+      )}
 
       {suggestionData && selectedDrillId === suggestionData.drillId && (
         <div className="bg-indigo-50 border border-indigo-100 p-4 rounded-2xl text-indigo-900 shadow-sm animate-pop-in">
@@ -481,14 +596,28 @@ export function TrainingSessionView({
         </div>
       )}
 
-      {skills.length === 0 ? (
-        <div className="bg-slate-50 border border-dashed border-slate-200 rounded-2xl p-8 text-center text-slate-500 space-y-2">
+      {eligibleSkills.length === 0 ? (
+        <div className="bg-slate-50 border border-dashed border-slate-200 rounded-2xl p-8 text-center text-slate-500 space-y-3">
           <Target className="w-10 h-10 mx-auto text-slate-300" />
-          <p className="font-semibold text-slate-700">No drills available yet</p>
-          <p className="text-xs text-slate-500">
-            Your local SQLite database is ready. Drill creation and import will
-            be added in the next phase.
-          </p>
+          <div className="space-y-1">
+            <p className="font-semibold text-slate-700">
+              {selectedModality === "ALL"
+                ? "No active drills available yet"
+                : `No drills tagged for ${selectedModality}`}
+            </p>
+            <p className="text-xs text-slate-500">
+              {selectedModality === "ALL"
+                ? "Create skills and drills or import a JSON syllabus in the Skills tab to start training."
+                : "Switch the modality filter above or add drills with this modality in Skills."}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onGoToSkills}
+            className="px-4 py-2.5 bg-blue-600 text-white rounded-xl text-xs font-bold shadow-md shadow-blue-500/20"
+          >
+            Go to Skills Library
+          </button>
         </div>
       ) : (
         <div className="space-y-4 flex-1 flex flex-col">
@@ -634,7 +763,7 @@ export function TrainingSessionView({
                               {d.description}
                             </div>
                           )}
-                          <div className="mt-2 flex flex-wrap gap-2">
+                          <div className="mt-2 flex flex-wrap gap-1.5">
                             <span
                               className={`text-[9px] px-2 py-0.5 rounded-md font-bold uppercase ${
                                 d.difficulty === "Beginner"
@@ -646,6 +775,14 @@ export function TrainingSessionView({
                             >
                               {d.difficulty}
                             </span>
+                            {d.modalities.map((m) => (
+                              <span
+                                key={m}
+                                className="text-[9px] px-2 py-0.5 rounded-md font-semibold bg-slate-100 text-slate-600"
+                              >
+                                {m}
+                              </span>
+                            ))}
                             {stats?.successRate !== null &&
                               stats?.successRate !== undefined && (
                                 <span className="text-[9px] px-2 py-0.5 rounded-md font-bold bg-blue-50 text-blue-700 border border-blue-100">

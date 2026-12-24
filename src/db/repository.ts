@@ -1,12 +1,20 @@
 import Database from "@tauri-apps/plugin-sql";
 import type {
+  CaromExportBundle,
   Difficulty,
   DrillSummary,
   EvaluationType,
+  ExportBundleKind,
+  ExportDrill,
+  ExportSkill,
   MatchRecord,
   Skill,
   TrainingSession,
 } from "../types.ts";
+import {
+  buildExportBundle,
+  type NormalizedImportBundle,
+} from "../lib/transfer.ts";
 
 const DB_URL = "sqlite:caromcoach.db";
 
@@ -14,10 +22,39 @@ let dbInstance: Database | null = null;
 let dbPromise: Promise<Database> | null = null;
 
 function generateId(prefix: string): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
     return `${prefix}_${crypto.randomUUID()}`;
   }
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function normalizeModalities(modalities: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const m of modalities) {
+    const trimmed = m.trim();
+    if (trimmed.length > 0 && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+  }
+  return out;
+}
+
+function parseModalities(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return normalizeModalities(
+      parsed.filter((item): item is string => typeof item === "string")
+    );
+  } catch {
+    return [];
+  }
 }
 
 async function getDb(): Promise<Database> {
@@ -48,6 +85,8 @@ interface SkillRow {
   description: string | null;
   icon: string;
   priority: number;
+  modalities: string | null;
+  archived_at: number | null;
   created_at: number;
 }
 
@@ -60,7 +99,24 @@ interface DrillSummaryRow {
   evaluation_type: EvaluationType;
   target_value: number;
   attempts_per_set: number | null;
+  modalities: string | null;
   has_instruction_image: number;
+  archived_at: number | null;
+  created_at: number;
+}
+
+interface DrillFullRow {
+  id: string;
+  skill_id: string;
+  name: string;
+  description: string | null;
+  difficulty: Difficulty;
+  evaluation_type: EvaluationType;
+  target_value: number;
+  attempts_per_set: number | null;
+  modalities: string | null;
+  instruction_url: string | null;
+  archived_at: number | null;
   created_at: number;
 }
 
@@ -92,7 +148,9 @@ export async function getSkillsWithDrills(): Promise<Skill[]> {
   const db = await getDb();
   const [skillRows, drillRows] = await Promise.all([
     db.select<SkillRow[]>(
-      "SELECT id, name, description, icon, priority, created_at FROM skills ORDER BY priority DESC, name ASC"
+      `SELECT id, name, description, icon, priority, modalities, archived_at, created_at
+       FROM skills
+       ORDER BY priority DESC, name ASC`
     ),
     db.select<DrillSummaryRow[]>(
       `SELECT
@@ -104,7 +162,9 @@ export async function getSkillsWithDrills(): Promise<Skill[]> {
          evaluation_type,
          target_value,
          attempts_per_set,
+         modalities,
          CASE WHEN instruction_url IS NOT NULL AND instruction_url != '' THEN 1 ELSE 0 END AS has_instruction_image,
+         archived_at,
          created_at
        FROM drills
        ORDER BY name ASC`
@@ -122,7 +182,9 @@ export async function getSkillsWithDrills(): Promise<Skill[]> {
       evaluationType: row.evaluation_type,
       targetValue: row.target_value,
       attemptsPerSet: row.attempts_per_set,
+      modalities: parseModalities(row.modalities),
       hasInstructionImage: row.has_instruction_image === 1,
+      archivedAt: row.archived_at ?? null,
       createdAt: row.created_at,
     };
     const list = drillsBySkill.get(drill.skillId);
@@ -139,9 +201,117 @@ export async function getSkillsWithDrills(): Promise<Skill[]> {
     description: row.description ?? "",
     icon: row.icon || "🎯",
     priority: row.priority,
+    modalities: parseModalities(row.modalities),
+    archivedAt: row.archived_at ?? null,
     createdAt: row.created_at,
     drills: drillsBySkill.get(row.id) ?? [],
   }));
+}
+
+export interface AddSkillInput {
+  name: string;
+  description?: string;
+  icon?: string;
+  priority?: number;
+  modalities?: string[];
+}
+
+export async function addSkill(input: AddSkillInput): Promise<Skill> {
+  const db = await getDb();
+  const trimmedName = input.name.trim();
+  if (!trimmedName) {
+    throw new Error("Skill name is required.");
+  }
+  const skill: Skill = {
+    id: generateId("skl"),
+    name: trimmedName,
+    description: (input.description ?? "").trim(),
+    icon: (input.icon ?? "🎯").trim() || "🎯",
+    priority: Math.max(1, Math.round(input.priority ?? 10)),
+    modalities: normalizeModalities(input.modalities ?? []),
+    archivedAt: null,
+    createdAt: Date.now(),
+    drills: [],
+  };
+
+  await db.execute(
+    `INSERT INTO skills (id, name, description, icon, priority, modalities, archived_at, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [
+      skill.id,
+      skill.name,
+      skill.description,
+      skill.icon,
+      skill.priority,
+      JSON.stringify(skill.modalities),
+      null,
+      skill.createdAt,
+    ]
+  );
+
+  return skill;
+}
+
+export interface UpdateSkillInput {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  priority: number;
+  modalities: string[];
+}
+
+export async function updateSkill(input: UpdateSkillInput): Promise<void> {
+  const db = await getDb();
+  const trimmedName = input.name.trim();
+  if (!trimmedName) {
+    throw new Error("Skill name is required.");
+  }
+  await db.execute(
+    `UPDATE skills
+     SET name = $1,
+         description = $2,
+         icon = $3,
+         priority = $4,
+         modalities = $5
+     WHERE id = $6`,
+    [
+      trimmedName,
+      input.description.trim(),
+      input.icon.trim() || "🎯",
+      Math.max(1, Math.round(input.priority)),
+      JSON.stringify(normalizeModalities(input.modalities)),
+      input.id,
+    ]
+  );
+}
+
+export async function updateSkillPriorities(
+  updates: Array<{ id: string; priority: number }>
+): Promise<void> {
+  const db = await getDb();
+  for (const item of updates) {
+    await db.execute("UPDATE skills SET priority = $1 WHERE id = $2", [
+      Math.max(1, Math.round(item.priority)),
+      item.id,
+    ]);
+  }
+}
+
+export async function setSkillArchived(
+  id: string,
+  archived: boolean
+): Promise<void> {
+  const db = await getDb();
+  await db.execute("UPDATE skills SET archived_at = $1 WHERE id = $2", [
+    archived ? Date.now() : null,
+    id,
+  ]);
+}
+
+export async function deleteSkill(id: string): Promise<void> {
+  const db = await getDb();
+  await db.execute("DELETE FROM skills WHERE id = $1", [id]);
 }
 
 export async function getDrillInstructionImage(
@@ -156,40 +326,192 @@ export async function getDrillInstructionImage(
   return url && url.trim().length > 0 ? url : null;
 }
 
+export interface AddDrillInput {
+  skillId: string;
+  name: string;
+  description?: string;
+  difficulty: Difficulty;
+  evaluationType: EvaluationType;
+  targetValue: number;
+  attemptsPerSet: number | null;
+  modalities: string[];
+  instructionUrl?: string | null;
+}
+
+export async function addDrill(input: AddDrillInput): Promise<DrillSummary> {
+  const db = await getDb();
+  const trimmedName = input.name.trim();
+  if (!trimmedName) {
+    throw new Error("Drill name is required.");
+  }
+  const modalities = normalizeModalities(input.modalities);
+  if (modalities.length === 0) {
+    throw new Error("At least one modality tag is required for a drill.");
+  }
+
+  const attemptsPerSet =
+    input.evaluationType === "success_rate"
+      ? Math.max(1, Math.round(input.attemptsPerSet ?? 10))
+      : null;
+  const targetValue = Math.max(1, Math.round(input.targetValue));
+  const instructionUrl =
+    input.instructionUrl && input.instructionUrl.trim().length > 0
+      ? input.instructionUrl.trim()
+      : null;
+
+  const drill: DrillSummary = {
+    id: generateId("drl"),
+    skillId: input.skillId,
+    name: trimmedName,
+    description: (input.description ?? "").trim(),
+    difficulty: input.difficulty,
+    evaluationType: input.evaluationType,
+    targetValue,
+    attemptsPerSet,
+    modalities,
+    hasInstructionImage: instructionUrl !== null,
+    archivedAt: null,
+    createdAt: Date.now(),
+  };
+
+  await db.execute(
+    `INSERT INTO drills (
+       id, skill_id, name, description, difficulty, evaluation_type,
+       target_value, attempts_per_set, modalities, instruction_url,
+       archived_at, created_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+    [
+      drill.id,
+      drill.skillId,
+      drill.name,
+      drill.description,
+      drill.difficulty,
+      drill.evaluationType,
+      drill.targetValue,
+      drill.attemptsPerSet,
+      JSON.stringify(drill.modalities),
+      instructionUrl,
+      null,
+      drill.createdAt,
+    ]
+  );
+
+  return drill;
+}
+
 export interface UpdateDrillInput {
   id: string;
+  skillId?: string;
   name: string;
   description: string;
   difficulty: Difficulty;
   evaluationType: EvaluationType;
   targetValue: number;
   attemptsPerSet: number | null;
+  modalities: string[];
   instructionUrl?: string | null;
 }
 
 export async function updateDrill(input: UpdateDrillInput): Promise<void> {
   const db = await getDb();
+  const trimmedName = input.name.trim();
+  if (!trimmedName) {
+    throw new Error("Drill name is required.");
+  }
+  const modalities = normalizeModalities(input.modalities);
+  if (modalities.length === 0) {
+    throw new Error("At least one modality tag is required for a drill.");
+  }
+
+  const attemptsPerSet =
+    input.evaluationType === "success_rate"
+      ? Math.max(1, Math.round(input.attemptsPerSet ?? 10))
+      : null;
+  const targetValue = Math.max(1, Math.round(input.targetValue));
+
   if (input.instructionUrl !== undefined) {
+    if (input.skillId) {
+      await db.execute(
+        `UPDATE drills
+         SET skill_id = $1,
+             name = $2,
+             description = $3,
+             difficulty = $4,
+             evaluation_type = $5,
+             target_value = $6,
+             attempts_per_set = $7,
+             modalities = $8,
+             instruction_url = $9
+         WHERE id = $10`,
+        [
+          input.skillId,
+          trimmedName,
+          input.description.trim(),
+          input.difficulty,
+          input.evaluationType,
+          targetValue,
+          attemptsPerSet,
+          JSON.stringify(modalities),
+          input.instructionUrl,
+          input.id,
+        ]
+      );
+      await db.execute(
+        "UPDATE training_sessions SET skill_id = $1 WHERE drill_id = $2",
+        [input.skillId, input.id]
+      );
+    } else {
+      await db.execute(
+        `UPDATE drills
+         SET name = $1,
+             description = $2,
+             difficulty = $3,
+             evaluation_type = $4,
+             target_value = $5,
+             attempts_per_set = $6,
+             modalities = $7,
+             instruction_url = $8
+         WHERE id = $9`,
+        [
+          trimmedName,
+          input.description.trim(),
+          input.difficulty,
+          input.evaluationType,
+          targetValue,
+          attemptsPerSet,
+          JSON.stringify(modalities),
+          input.instructionUrl,
+          input.id,
+        ]
+      );
+    }
+  } else if (input.skillId) {
     await db.execute(
       `UPDATE drills
-       SET name = $1,
-           description = $2,
-           difficulty = $3,
-           evaluation_type = $4,
-           target_value = $5,
-           attempts_per_set = $6,
-           instruction_url = $7
-       WHERE id = $8`,
+       SET skill_id = $1,
+           name = $2,
+           description = $3,
+           difficulty = $4,
+           evaluation_type = $5,
+           target_value = $6,
+           attempts_per_set = $7,
+           modalities = $8
+       WHERE id = $9`,
       [
-        input.name.trim(),
+        input.skillId,
+        trimmedName,
         input.description.trim(),
         input.difficulty,
         input.evaluationType,
-        input.targetValue,
-        input.attemptsPerSet,
-        input.instructionUrl,
+        targetValue,
+        attemptsPerSet,
+        JSON.stringify(modalities),
         input.id,
       ]
+    );
+    await db.execute(
+      "UPDATE training_sessions SET skill_id = $1 WHERE drill_id = $2",
+      [input.skillId, input.id]
     );
   } else {
     await db.execute(
@@ -199,19 +521,37 @@ export async function updateDrill(input: UpdateDrillInput): Promise<void> {
            difficulty = $3,
            evaluation_type = $4,
            target_value = $5,
-           attempts_per_set = $6
-       WHERE id = $7`,
+           attempts_per_set = $6,
+           modalities = $7
+       WHERE id = $8`,
       [
-        input.name.trim(),
+        trimmedName,
         input.description.trim(),
         input.difficulty,
         input.evaluationType,
-        input.targetValue,
-        input.attemptsPerSet,
+        targetValue,
+        attemptsPerSet,
+        JSON.stringify(modalities),
         input.id,
       ]
     );
   }
+}
+
+export async function setDrillArchived(
+  id: string,
+  archived: boolean
+): Promise<void> {
+  const db = await getDb();
+  await db.execute("UPDATE drills SET archived_at = $1 WHERE id = $2", [
+    archived ? Date.now() : null,
+    id,
+  ]);
+}
+
+export async function deleteDrill(id: string): Promise<void> {
+  const db = await getDb();
+  await db.execute("DELETE FROM drills WHERE id = $1", [id]);
 }
 
 export async function getTrainingSessions(): Promise<TrainingSession[]> {
@@ -368,4 +708,352 @@ export async function addMatch(input: AddMatchInput): Promise<MatchRecord> {
 export async function deleteMatch(id: string): Promise<void> {
   const db = await getDb();
   await db.execute("DELETE FROM matches WHERE id = $1", [id]);
+}
+
+export async function exportBundleData(options: {
+  kind: ExportBundleKind;
+  includeImages: boolean;
+}): Promise<CaromExportBundle> {
+  const db = await getDb();
+
+  const skillRows = await db.select<SkillRow[]>(
+    `SELECT id, name, description, icon, priority, modalities, archived_at, created_at
+     FROM skills
+     ORDER BY priority DESC, name ASC`
+  );
+
+  const drillRows = options.includeImages
+    ? await db.select<DrillFullRow[]>(
+        `SELECT id, skill_id, name, description, difficulty, evaluation_type,
+                target_value, attempts_per_set, modalities, instruction_url,
+                archived_at, created_at
+         FROM drills
+         ORDER BY name ASC`
+      )
+    : await db.select<DrillFullRow[]>(
+        `SELECT id, skill_id, name, description, difficulty, evaluation_type,
+                target_value, attempts_per_set, modalities, NULL AS instruction_url,
+                archived_at, created_at
+         FROM drills
+         ORDER BY name ASC`
+      );
+
+  const drillsBySkill = new Map<string, ExportDrill[]>();
+  for (const row of drillRows) {
+    const drill: ExportDrill = {
+      id: row.id,
+      name: row.name,
+      description: row.description ?? "",
+      difficulty: row.difficulty,
+      evaluationType: row.evaluation_type,
+      targetValue: row.target_value,
+      attemptsPerSet: row.attempts_per_set,
+      modalities: parseModalities(row.modalities),
+      archivedAt: row.archived_at ?? null,
+      createdAt: row.created_at,
+    };
+    if (options.includeImages) {
+      drill.instructionUrl = row.instruction_url ?? null;
+    }
+    const list = drillsBySkill.get(row.skill_id);
+    if (list) list.push(drill);
+    else drillsBySkill.set(row.skill_id, [drill]);
+  }
+
+  const skills: ExportSkill[] = skillRows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    description: row.description ?? "",
+    icon: row.icon || "🎯",
+    priority: row.priority,
+    modalities: parseModalities(row.modalities),
+    archivedAt: row.archived_at ?? null,
+    createdAt: row.created_at,
+    drills: drillsBySkill.get(row.id) ?? [],
+  }));
+
+  if (options.kind === "full_backup") {
+    const [sessions, matches] = await Promise.all([
+      getTrainingSessions(),
+      getMatches(),
+    ]);
+    return buildExportBundle({
+      kind: "full_backup",
+      skills,
+      sessions,
+      matches,
+    });
+  }
+
+  return buildExportBundle({
+    kind: "syllabus",
+    skills,
+  });
+}
+
+export interface ImportExecutionResult {
+  skillsUpserted: number;
+  drillsUpserted: number;
+  sessionsInserted: number;
+  matchesInserted: number;
+}
+
+export async function importNormalizedBundle(
+  bundle: NormalizedImportBundle,
+  mode: "merge" | "replace"
+): Promise<ImportExecutionResult> {
+  const db = await getDb();
+  const now = Date.now();
+
+  if (mode === "replace") {
+    await db.execute("DELETE FROM training_sessions");
+    await db.execute("DELETE FROM drills");
+    await db.execute("DELETE FROM skills");
+    if (bundle.kind === "full_backup") {
+      await db.execute("DELETE FROM matches");
+    }
+  }
+
+  const existingSkills = mode === "merge" ? await getSkillsWithDrills() : [];
+  const existingSkillById = new Map(existingSkills.map((s) => [s.id, s]));
+  const existingSkillByName = new Map(
+    existingSkills.map((s) => [s.name.trim().toLowerCase(), s])
+  );
+
+  const skillIdMap = new Map<string, string>();
+  const drillIdMap = new Map<string, string>();
+  const validDrillToSkill = new Map<string, string>();
+
+  // Seed validDrillToSkill with existing drills for merge mode
+  for (const s of existingSkills) {
+    for (const d of s.drills) {
+      validDrillToSkill.set(d.id, s.id);
+    }
+  }
+
+  let skillsUpserted = 0;
+  let drillsUpserted = 0;
+
+  for (const incomingSkill of bundle.skills) {
+    const matchedSkill =
+      mode === "merge"
+        ? (incomingSkill.id
+            ? existingSkillById.get(incomingSkill.id)
+            : undefined) ??
+          existingSkillByName.get(incomingSkill.name.toLowerCase())
+        : undefined;
+
+    const targetSkillId =
+      matchedSkill?.id ?? incomingSkill.id ?? generateId("skl");
+
+    if (incomingSkill.id) {
+      skillIdMap.set(incomingSkill.id, targetSkillId);
+    }
+
+    if (matchedSkill) {
+      await db.execute(
+        `UPDATE skills
+         SET name = $1,
+             description = $2,
+             icon = $3,
+             priority = $4,
+             modalities = $5,
+             archived_at = $6
+         WHERE id = $7`,
+        [
+          incomingSkill.name,
+          incomingSkill.description,
+          incomingSkill.icon,
+          incomingSkill.priority,
+          JSON.stringify(incomingSkill.modalities),
+          incomingSkill.archivedAt,
+          targetSkillId,
+        ]
+      );
+    } else {
+      await db.execute(
+        `INSERT INTO skills (
+           id, name, description, icon, priority, modalities, archived_at, created_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [
+          targetSkillId,
+          incomingSkill.name,
+          incomingSkill.description,
+          incomingSkill.icon,
+          incomingSkill.priority,
+          JSON.stringify(incomingSkill.modalities),
+          incomingSkill.archivedAt,
+          incomingSkill.createdAt ?? now,
+        ]
+      );
+    }
+    skillsUpserted += 1;
+
+    const existingDrillById = new Map(
+      (matchedSkill?.drills ?? []).map((d) => [d.id, d])
+    );
+    const existingDrillByName = new Map(
+      (matchedSkill?.drills ?? []).map((d) => [d.name.trim().toLowerCase(), d])
+    );
+
+    for (const incomingDrill of incomingSkill.drills) {
+      // Defensive check: ignore drills missing mandatory modalities
+      if (incomingDrill.modalities.length === 0) continue;
+
+      const matchedDrill =
+        mode === "merge"
+          ? (incomingDrill.id
+              ? existingDrillById.get(incomingDrill.id)
+              : undefined) ??
+            existingDrillByName.get(incomingDrill.name.toLowerCase())
+          : undefined;
+
+      const targetDrillId =
+        matchedDrill?.id ?? incomingDrill.id ?? generateId("drl");
+
+      if (incomingDrill.id) {
+        drillIdMap.set(incomingDrill.id, targetDrillId);
+      }
+      validDrillToSkill.set(targetDrillId, targetSkillId);
+
+      if (matchedDrill) {
+        if (incomingDrill.instructionUrl !== undefined) {
+          await db.execute(
+            `UPDATE drills
+             SET skill_id = $1,
+                 name = $2,
+                 description = $3,
+                 difficulty = $4,
+                 evaluation_type = $5,
+                 target_value = $6,
+                 attempts_per_set = $7,
+                 modalities = $8,
+                 instruction_url = $9,
+                 archived_at = $10
+             WHERE id = $11`,
+            [
+              targetSkillId,
+              incomingDrill.name,
+              incomingDrill.description,
+              incomingDrill.difficulty,
+              incomingDrill.evaluationType,
+              incomingDrill.targetValue,
+              incomingDrill.attemptsPerSet,
+              JSON.stringify(incomingDrill.modalities),
+              incomingDrill.instructionUrl,
+              incomingDrill.archivedAt,
+              targetDrillId,
+            ]
+          );
+        } else {
+          // Preserve existing diagram image when importing text-only syllabus
+          await db.execute(
+            `UPDATE drills
+             SET skill_id = $1,
+                 name = $2,
+                 description = $3,
+                 difficulty = $4,
+                 evaluation_type = $5,
+                 target_value = $6,
+                 attempts_per_set = $7,
+                 modalities = $8,
+                 archived_at = $9
+             WHERE id = $10`,
+            [
+              targetSkillId,
+              incomingDrill.name,
+              incomingDrill.description,
+              incomingDrill.difficulty,
+              incomingDrill.evaluationType,
+              incomingDrill.targetValue,
+              incomingDrill.attemptsPerSet,
+              JSON.stringify(incomingDrill.modalities),
+              incomingDrill.archivedAt,
+              targetDrillId,
+            ]
+          );
+        }
+      } else {
+        await db.execute(
+          `INSERT INTO drills (
+             id, skill_id, name, description, difficulty, evaluation_type,
+             target_value, attempts_per_set, modalities, instruction_url,
+             archived_at, created_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+          [
+            targetDrillId,
+            targetSkillId,
+            incomingDrill.name,
+            incomingDrill.description,
+            incomingDrill.difficulty,
+            incomingDrill.evaluationType,
+            incomingDrill.targetValue,
+            incomingDrill.attemptsPerSet,
+            JSON.stringify(incomingDrill.modalities),
+            incomingDrill.instructionUrl ?? null,
+            incomingDrill.archivedAt,
+            incomingDrill.createdAt ?? now,
+          ]
+        );
+      }
+      drillsUpserted += 1;
+    }
+  }
+
+  let sessionsInserted = 0;
+  for (const s of bundle.sessions) {
+    const resolvedDrillId = drillIdMap.get(s.drillId) ?? s.drillId;
+    const resolvedSkillId =
+      validDrillToSkill.get(resolvedDrillId) ??
+      skillIdMap.get(s.skillId) ??
+      s.skillId;
+    if (!validDrillToSkill.has(resolvedDrillId)) continue;
+
+    const result = await db.execute(
+      `INSERT OR IGNORE INTO training_sessions (
+         id, skill_id, drill_id, duration_seconds, score, attempts, notes, timestamp
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [
+        s.id,
+        resolvedSkillId,
+        resolvedDrillId,
+        s.durationSeconds,
+        s.score,
+        s.attempts,
+        s.notes,
+        s.timestamp,
+      ]
+    );
+    sessionsInserted += result.rowsAffected ?? 0;
+  }
+
+  let matchesInserted = 0;
+  for (const m of bundle.matches) {
+    const result = await db.execute(
+      `INSERT OR IGNORE INTO matches (
+         id, game_modality, table_size, adversary_name, adversary_level,
+         sets_played, points_scored, high_run, notes, timestamp
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [
+        m.id,
+        m.gameModality,
+        m.tableSize,
+        m.adversaryName,
+        m.adversaryLevel,
+        m.setsPlayed,
+        m.pointsScored,
+        m.highRun,
+        m.notes,
+        m.timestamp,
+      ]
+    );
+    matchesInserted += result.rowsAffected ?? 0;
+  }
+
+  return {
+    skillsUpserted,
+    drillsUpserted,
+    sessionsInserted,
+    matchesInserted,
+  };
 }

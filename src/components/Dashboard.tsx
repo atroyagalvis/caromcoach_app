@@ -1,9 +1,12 @@
+import { useState } from "react";
 import {
   ChevronRight,
   Clock,
+  FileJson,
   History,
   Sparkles,
   Target,
+  Trash2,
   Trophy,
 } from "lucide-react";
 import type {
@@ -19,6 +22,9 @@ interface DashboardProps {
   recommendations: DrillRecommendation[];
   totalDrills: number;
   onStartTraining: (skillId: string, drillId: string) => void;
+  onDeleteSession: (sessionId: string) => Promise<void> | void;
+  onOpenTransfer: () => void;
+  onGoToSkills: () => void;
 }
 
 const TAG_STYLES: Record<RecommendationTag, { label: string; cls: string }> = {
@@ -46,22 +52,49 @@ export function Dashboard({
   recommendations,
   totalDrills,
   onStartTraining,
+  onDeleteSession,
+  onOpenTransfer,
+  onGoToSkills,
 }: DashboardProps) {
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
   const hours = Math.floor(catalogStats.totalPracticeSeconds / 3600);
   const minutes = Math.floor((catalogStats.totalPracticeSeconds % 3600) / 60);
 
+  async function handleConfirmDelete(sessionId: string) {
+    setDeletingId(sessionId);
+    try {
+      await onDeleteSession(sessionId);
+      setPendingDeleteId(null);
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
   return (
     <div className="flex-1 overflow-y-auto p-6 pb-28 space-y-8 animate-fade-in">
-      <header className="flex justify-between items-start">
+      <header className="flex justify-between items-start gap-2">
         <div>
           <h2 className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
             CaromCoach · Local
           </h2>
           <h1 className="text-2xl font-bold text-slate-900">Training Hub</h1>
         </div>
-        <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-100 px-2.5 py-1 rounded-full">
-          Offline Ready
-        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenTransfer}
+            className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition-colors"
+            aria-label="Backup and import data"
+            title="Backup / Import JSON"
+          >
+            <FileJson className="w-4 h-4" />
+          </button>
+          <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-100 px-2.5 py-1 rounded-full">
+            Offline Ready
+          </span>
+        </div>
       </header>
 
       <div className="grid grid-cols-2 gap-4">
@@ -106,7 +139,9 @@ export function Dashboard({
                 >
                   <div className="flex items-start gap-3.5 min-w-0">
                     <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center text-lg flex-shrink-0">
-                      {rec.skillIcon || <Target className="w-5 h-5 text-blue-600" />}
+                      {rec.skillIcon || (
+                        <Target className="w-5 h-5 text-blue-600" />
+                      )}
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -129,10 +164,21 @@ export function Dashboard({
               );
             })
           ) : (
-            <div className="bg-slate-50 border border-dashed border-slate-200 rounded-2xl p-6 text-center text-slate-500 text-sm">
-              {totalDrills === 0
-                ? "No drills in your local database yet. Once drills are created or imported, offline progression recommendations will appear here."
-                : "Complete a session to start receiving tailored progression suggestions."}
+            <div className="bg-slate-50 border border-dashed border-slate-200 rounded-2xl p-6 text-center text-slate-500 text-sm space-y-3">
+              <p>
+                {totalDrills === 0
+                  ? "No active drills in your local database yet. Create skills & drills or import a JSON syllabus to unlock Smart Coach recommendations."
+                  : "Complete a session to start receiving tailored progression suggestions."}
+              </p>
+              {totalDrills === 0 && (
+                <button
+                  type="button"
+                  onClick={onGoToSkills}
+                  className="px-4 py-2 bg-blue-600 text-white rounded-xl text-xs font-bold shadow-sm"
+                >
+                  Open Skills Library
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -144,17 +190,18 @@ export function Dashboard({
         </h3>
         <div className="space-y-3">
           {history.length > 0 ? (
-            history.slice(0, 5).map((s) => {
+            history.slice(0, 8).map((s) => {
               const ref = catalogStats.drillLookup.get(s.drillId);
               const skill = ref?.skill;
               const drill = ref?.drill;
               const isSuccessRate = drill?.evaluationType === "success_rate";
+              const isConfirming = pendingDeleteId === s.id;
               return (
                 <div
                   key={s.id}
                   className="flex flex-col gap-2 p-4 rounded-2xl bg-white border border-slate-100 shadow-sm"
                 >
-                  <div className="flex items-start gap-4">
+                  <div className="flex items-start gap-3">
                     <div className="w-10 h-10 rounded-xl bg-slate-50 flex items-center justify-center text-xl flex-shrink-0">
                       {skill?.icon || (
                         <History className="w-5 h-5 text-slate-400" />
@@ -170,16 +217,46 @@ export function Dashboard({
                         {new Date(s.timestamp).toLocaleDateString()}
                       </div>
                     </div>
-                    <div className="text-right flex-shrink-0">
-                      <div className="text-sm font-bold text-blue-600">
-                        {isSuccessRate && s.attempts
-                          ? `${s.score}/${s.attempts}`
-                          : s.score}
-                      </div>
-                      {isSuccessRate && s.attempts && s.attempts > 0 && (
-                        <div className="text-[10px] font-bold text-slate-400">
-                          {Math.round((s.score / s.attempts) * 100)}%
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      <div className="text-right">
+                        <div className="text-sm font-bold text-blue-600">
+                          {isSuccessRate && s.attempts
+                            ? `${s.score}/${s.attempts}`
+                            : s.score}
                         </div>
+                        {isSuccessRate && s.attempts && s.attempts > 0 && (
+                          <div className="text-[10px] font-bold text-slate-400">
+                            {Math.round((s.score / s.attempts) * 100)}%
+                          </div>
+                        )}
+                      </div>
+                      {isConfirming ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={deletingId === s.id}
+                            onClick={() => handleConfirmDelete(s.id)}
+                            className="px-2 py-1 text-[10px] font-bold bg-red-600 text-white rounded-lg"
+                          >
+                            Delete
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPendingDeleteId(null)}
+                            className="px-2 py-1 text-[10px] font-bold bg-slate-100 text-slate-600 rounded-lg"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeleteId(s.id)}
+                          className="p-1.5 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                          aria-label="Delete training session"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       )}
                     </div>
                   </div>

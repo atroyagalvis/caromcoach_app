@@ -7,12 +7,13 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test": "node --test src/lib/recommendations.test.ts",
+    "test": "node --test src/lib/recommendations.test.ts src/lib/transfer.test.ts",
     "tauri": "tauri"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.1.14",
     "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-fs": "^2.8.0",
     "@tauri-apps/plugin-sql": "^2",
     "echarts": "^5.6.0",
     "lucide-react": "^0.546.0",

@@ -1,18 +1,20 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import type { MatchRecord, Skill, TrainingSession } from "./types.ts";
 import {
+  deleteTrainingSession,
   getMatches,
   getSkillsWithDrills,
   getTrainingSessions,
   initDatabase,
 } from "./db/repository.ts";
-import { computeCatalogStats } from "./lib/stats.ts";
+import { computeCatalogStats, drillHasModality } from "./lib/stats.ts";
 import { getOfflineRecommendations } from "./lib/recommendations.ts";
 import { Navbar, type AppView } from "./components/Navbar.tsx";
 import { Dashboard } from "./components/Dashboard.tsx";
 import { TrainingSessionView } from "./components/TrainingSessionView.tsx";
 import { SkillListView } from "./components/SkillListView.tsx";
 import { MatchesView } from "./components/MatchesView.tsx";
+import { DataTransferModal } from "./components/DataTransferModal.tsx";
 
 const StatsView = lazy(() =>
   import("./components/StatsView.tsx").then((m) => ({ default: m.StatsView }))
@@ -22,6 +24,7 @@ export default function App() {
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [view, setView] = useState<AppView>("dashboard");
+  const [showTransferModal, setShowTransferModal] = useState(false);
 
   const [skills, setSkills] = useState<Skill[]>([]);
   const [sessions, setSessions] = useState<TrainingSession[]>([]);
@@ -68,8 +71,12 @@ export default function App() {
   }, [loadAll]);
 
   const refreshSkills = useCallback(async () => {
-    const loadedSkills = await getSkillsWithDrills();
+    const [loadedSkills, loadedSessions] = await Promise.all([
+      getSkillsWithDrills(),
+      getTrainingSessions(),
+    ]);
     setSkills(loadedSkills);
+    setSessions(loadedSessions);
   }, []);
 
   const refreshSessions = useCallback(async () => {
@@ -82,15 +89,31 @@ export default function App() {
     setMatches(loadedMatches);
   }, []);
 
+  const handleDeleteSession = useCallback(
+    async (sessionId: string) => {
+      await deleteTrainingSession(sessionId);
+      await refreshSessions();
+    },
+    [refreshSessions]
+  );
+
   const catalogStats = useMemo(
     () => computeCatalogStats(skills, sessions),
     [skills, sessions]
   );
 
-  const totalDrills = useMemo(
-    () => skills.reduce((sum, s) => sum + s.drills.length, 0),
-    [skills]
-  );
+  const totalEligibleDrills = useMemo(() => {
+    let total = 0;
+    for (const s of skills) {
+      if (s.archivedAt !== null) continue;
+      for (const d of s.drills) {
+        if (d.archivedAt === null && drillHasModality(d)) {
+          total += 1;
+        }
+      }
+    }
+    return total;
+  }, [skills]);
 
   const recommendations = useMemo(
     () => getOfflineRecommendations(skills, sessions, { count: 3 }),
@@ -136,18 +159,21 @@ export default function App() {
             history={sessions}
             catalogStats={catalogStats}
             recommendations={recommendations}
-            totalDrills={totalDrills}
+            totalDrills={totalEligibleDrills}
             onStartTraining={(skillId, drillId) => {
               setInitialTraining({ skillId, drillId });
               setView("training");
             }}
+            onDeleteSession={handleDeleteSession}
+            onOpenTransfer={() => setShowTransferModal(true)}
+            onGoToSkills={() => setView("skills")}
           />
         )}
         {view === "training" && (
           <TrainingSessionView
             skills={skills}
+            sessions={sessions}
             catalogStats={catalogStats}
-            recommendations={recommendations}
             initialSkillId={initialTraining?.skillId}
             initialDrillId={initialTraining?.drillId}
             onComplete={async () => {
@@ -155,10 +181,19 @@ export default function App() {
               await refreshSessions();
               setView("dashboard");
             }}
+            onGoToSkills={() => {
+              setInitialTraining(null);
+              setView("skills");
+            }}
           />
         )}
         {view === "skills" && (
-          <SkillListView skills={skills} onSkillsUpdated={refreshSkills} />
+          <SkillListView
+            skills={skills}
+            catalogStats={catalogStats}
+            onSkillsUpdated={refreshSkills}
+            onOpenTransfer={() => setShowTransferModal(true)}
+          />
         )}
         {view === "matches" && (
           <MatchesView matches={matches} onMatchesChanged={refreshMatches} />
@@ -179,6 +214,17 @@ export default function App() {
           </Suspense>
         )}
       </div>
+
+      {showTransferModal && (
+        <DataTransferModal
+          skills={skills}
+          sessions={sessions}
+          matches={matches}
+          onClose={() => setShowTransferModal(false)}
+          onImported={loadAll}
+        />
+      )}
+
       <Navbar
         active={view}
         onChange={(next) => {

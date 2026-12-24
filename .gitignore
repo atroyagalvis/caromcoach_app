@@ -25,3 +25,6 @@ src-tauri/gen/android/local.properties
 .idea
 .DS_Store
 Thumbs.db
+
+# Local training syllabi
+syllabi/

@@ -61,9 +61,23 @@ pub fn run() {
             CREATE INDEX IF NOT EXISTS idx_matches_modality_ts ON matches(game_modality, timestamp ASC);
         ",
         kind: MigrationKind::Up,
+    },
+    Migration {
+        version: 2,
+        description: "add_modalities_and_archiving",
+        sql: "
+            ALTER TABLE skills ADD COLUMN modalities TEXT NOT NULL DEFAULT '[]';
+            ALTER TABLE skills ADD COLUMN archived_at INTEGER;
+            ALTER TABLE drills ADD COLUMN modalities TEXT NOT NULL DEFAULT '[]';
+            ALTER TABLE drills ADD COLUMN archived_at INTEGER;
+            CREATE INDEX IF NOT EXISTS idx_skills_archived ON skills(archived_at);
+            CREATE INDEX IF NOT EXISTS idx_drills_archived ON drills(archived_at);
+        ",
+        kind: MigrationKind::Up,
     }];
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_fs::init())
         .plugin(
             tauri_plugin_sql::Builder::default()
                 .add_migrations("sqlite:caromcoach.db", migrations)

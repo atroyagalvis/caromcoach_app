@@ -28,6 +28,39 @@ export interface CatalogStats {
 
 const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
 
+/**
+ * Every drill must have at least one modality tag.
+ * Drills missing modalities are ignored during training, filtering, and recommendations.
+ */
+export function drillHasModality(drill: Pick<DrillSummary, "modalities">): boolean {
+  return Array.isArray(drill.modalities) && drill.modalities.length > 0;
+}
+
+export function drillMatchesModality(
+  drill: Pick<DrillSummary, "modalities">,
+  modality: string | null | undefined
+): boolean {
+  if (!drillHasModality(drill)) return false;
+  if (!modality || modality === "ALL") return true;
+  return drill.modalities.includes(modality);
+}
+
+export function skillHasMatchingDrill(
+  skill: Skill,
+  modality: string | null | undefined,
+  options: { includeArchived?: boolean } = {}
+): boolean {
+  const includeArchived = options.includeArchived ?? false;
+  if (!includeArchived && skill.archivedAt !== null) return false;
+  const visibleDrills = skill.drills.filter(
+    (d) => includeArchived || d.archivedAt === null
+  );
+  if (!modality || modality === "ALL") {
+    return visibleDrills.some((d) => drillHasModality(d));
+  }
+  return visibleDrills.some((d) => drillMatchesModality(d, modality));
+}
+
 export function computeCatalogStats(
   skills: Skill[],
   sessions: TrainingSession[],

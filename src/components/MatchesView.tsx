@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Plus, Swords, Trash2, X } from "lucide-react";
-import type { MatchRecord } from "../types.ts";
+import { GAME_MODALITIES, type MatchRecord } from "../types.ts";
 import { addMatch, deleteMatch } from "../db/repository.ts";
 
 interface MatchesViewProps {
@@ -8,13 +8,7 @@ interface MatchesViewProps {
   onMatchesChanged: () => Promise<void> | void;
 }
 
-const MODALITIES = [
-  "Libre",
-  "1 bande",
-  "3 bandes",
-  "Cadre 42/2",
-  "Cadre 47/2",
-];
+const MODALITIES = GAME_MODALITIES;
 const TABLE_SIZES = ["2.8m", "3.1m"];
 const LEVELS = ["Beginner", "Intermediate", "Advanced", "Pro"];
 

@@ -31,6 +31,11 @@
   padding-bottom: max(1rem, env(safe-area-inset-bottom));
 }
 
+.safe-fullscreen {
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
 .nav-item {
   @apply flex flex-col items-center justify-center p-2 text-slate-500 transition-colors;
 }

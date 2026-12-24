@@ -5,6 +5,7 @@ import type {
   Skill,
   TrainingSession,
 } from "../types.ts";
+import { drillMatchesModality } from "./stats.ts";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const RECENT_WINDOW_DAYS = 14;
@@ -75,25 +76,27 @@ interface CandidateDrill {
  * Deterministic offline drill recommendation engine designed to maximize
  * overall carom progression across skills and drills.
  *
- * Balances:
- * 1. Skill priority & recent under-allocation (time share vs. priority share)
- * 2. Improvement headroom (low-mastery drills yield the highest progression gain)
- * 3. Immediate repetition guard (avoids back-to-back repeat unless last score = 0)
- * 4. Spaced-repetition maintenance for mastered drills (keeps sharp without dominating)
- * 5. Cross-skill diversity across the returned top-N recommendations
+ * Excludes archived skills/drills and any drill missing a mandatory modality tag.
  */
 export function getOfflineRecommendations(
   skills: Skill[],
   history: TrainingSession[],
-  options: { count?: number; now?: number } = {}
+  options: { count?: number; now?: number; modality?: string | null } = {}
 ): DrillRecommendation[] {
   const count = options.count ?? 3;
   const now = options.now ?? Date.now();
+  const modality = options.modality ?? null;
 
   const allPairs: Array<{ skill: Skill; drill: DrillSummary }> = [];
+  const activeSkillsSet = new Set<Skill>();
+
   for (const skill of skills) {
+    if (skill.archivedAt !== null) continue;
     for (const drill of skill.drills) {
+      if (drill.archivedAt !== null) continue;
+      if (!drillMatchesModality(drill, modality)) continue;
       allPairs.push({ skill, drill });
+      activeSkillsSet.add(skill);
     }
   }
   if (allPairs.length === 0 || count <= 0) {
@@ -129,8 +132,8 @@ export function getOfflineRecommendations(
     }
   }
 
-  // Compute priority weights across active skills (those that have >= 1 drill)
-  const activeSkills = skills.filter((s) => s.drills.length > 0);
+  // Compute priority weights across active skills (those that have >= 1 eligible drill)
+  const activeSkills = Array.from(activeSkillsSet);
   const totalPriority = activeSkills.reduce(
     (sum, s) => sum + Math.max(1, s.priority),
     0
@@ -147,8 +150,8 @@ export function getOfflineRecommendations(
 
   for (const skill of activeSkills) {
     const priority = Math.max(1, skill.priority);
-    const priorityNorm = priority / maxPriority; // (0, 1]
-    const baseWeight = 0.5 + priorityNorm; // [0.5, 1.5]
+    const priorityNorm = priority / maxPriority;
+    const baseWeight = 0.5 + priorityNorm;
 
     let allocationBoost = 1.0;
     let isUnderTrained = false;
@@ -159,7 +162,8 @@ export function getOfflineRecommendations(
       const deficit = Math.max(0, targetShare - actualShare);
       if (deficit > 0.05) {
         isUnderTrained = true;
-        allocationBoost = 1 + clamp(deficit / Math.max(targetShare, 0.05), 0, 1) * 0.4;
+        allocationBoost =
+          1 + clamp(deficit / Math.max(targetShare, 0.05), 0, 1) * 0.4;
       }
     }
 
@@ -186,11 +190,10 @@ export function getOfflineRecommendations(
     const isImmediateRetryZero =
       isSameDayRepeat && mostRecentSession.score === 0;
 
-    // 1. Improvement headroom G(d)
     let headroom: number;
     let isMastered = false;
     if (mastery === null) {
-      headroom = 0.72; // Strong exploration value for untrained drills
+      headroom = 0.72;
     } else if (mastery >= MASTERY_THRESHOLD) {
       isMastered = true;
       headroom = 0.15;
@@ -198,17 +201,16 @@ export function getOfflineRecommendations(
       headroom = clamp(1 - mastery, 0.18, 1);
     }
 
-    // 2. Recency & spaced-repetition multiplier R(d)
     let recencyMultiplier = 1.0;
     let isOverdueMaintenance = false;
 
     if (isImmediateRetryZero) {
       recencyMultiplier = 1.3;
     } else if (isSameDayRepeat) {
-      recencyMultiplier = 0.15; // Strong guard against immediate back-to-back repeat
+      recencyMultiplier = 0.15;
     } else if (daysSinceLast !== null) {
       if (daysSinceLast < 1) {
-        recencyMultiplier = 0.6; // Mild same-day dampening
+        recencyMultiplier = 0.6;
       } else if (isMastered) {
         if (daysSinceLast >= MAINTENANCE_DAYS) {
           isOverdueMaintenance = true;
@@ -218,7 +220,6 @@ export function getOfflineRecommendations(
           recencyMultiplier = 0.5 + (daysSinceLast / MAINTENANCE_DAYS) * 0.4;
         }
       } else {
-        // Unmastered drill becomes more urgent as days pass
         recencyMultiplier = 1 + clamp(daysSinceLast / 10, 0, 1.5) * 0.35;
       }
     }
@@ -229,20 +230,17 @@ export function getOfflineRecommendations(
       priorityNorm: 0.5,
     };
 
-    // Slight urgency boost for active struggling drills vs. never-tried drills
-    const urgency =
-      isImmediateRetryZero
-        ? 1.0
-        : mastery !== null && !isMastered
-          ? 0.5 + (1 - mastery) * 0.5
-          : isOverdueMaintenance
-            ? 0.7
-            : 0.45;
+    const urgency = isImmediateRetryZero
+      ? 1.0
+      : mastery !== null && !isMastered
+        ? 0.5 + (1 - mastery) * 0.5
+        : isOverdueMaintenance
+          ? 0.7
+          : 0.45;
 
     const compositeScore =
       skillMeta.weight * (0.65 * headroom + 0.35 * urgency) * recencyMultiplier;
 
-    // Determine tag, suggested duration, and transparent coaching reason
     let tag: RecommendationTag;
     let durationMinutes: number;
     let reason: string;
@@ -293,11 +291,6 @@ export function getOfflineRecommendations(
     });
   }
 
-  // Greedy diverse top-N selection:
-  // - Apply a soft 0.7x diversity multiplier for skills already picked
-  // - On the final slot (when count >= 3), if we haven't picked a maintenance
-  //   refresher yet and an overdue mastered drill exists, boost it so mastered
-  //   skills stay sharp alongside weakness work.
   const selected: CandidateDrill[] = [];
   const remaining = candidates.slice();
   const skillPickCounts = new Map<string, number>();
