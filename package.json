@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test": "node --test src/lib/recommendations.test.ts src/lib/transfer.test.ts",
+    "test": "node --test src/lib/recommendations.test.ts src/lib/transfer.test.ts src/lib/imageUtils.test.ts",
     "tauri": "tauri"
   },
   "dependencies": {

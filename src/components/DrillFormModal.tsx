@@ -580,6 +580,7 @@ export function DrillFormModal({
             )}
           </div>
         )}
+        </div>
       </div>
 
       {showCameraModal && (
