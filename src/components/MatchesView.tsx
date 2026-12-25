@@ -1,6 +1,13 @@
 import { useState } from "react";
 import { Plus, Swords, Trash2, X } from "lucide-react";
-import { GAME_MODALITIES, type MatchRecord } from "../types.ts";
+import {
+  GAME_MODALITIES,
+  MATCH_OUTCOMES,
+  MATCH_TYPES,
+  type MatchOutcome,
+  type MatchRecord,
+  type MatchType,
+} from "../types.ts";
 import { addMatch, deleteMatch } from "../db/repository.ts";
 
 interface MatchesViewProps {
@@ -25,6 +32,8 @@ export function MatchesView({ matches, onMatchesChanged }: MatchesViewProps) {
   const [setsPlayed, setSetsPlayed] = useState(1);
   const [points, setPoints] = useState(0);
   const [highRun, setHighRun] = useState(0);
+  const [matchType, setMatchType] = useState<MatchType>("Friendly");
+  const [outcome, setOutcome] = useState<MatchOutcome | null>(null);
   const [notes, setNotes] = useState("");
 
   async function handleSave(e: React.FormEvent) {
@@ -41,12 +50,16 @@ export function MatchesView({ matches, onMatchesChanged }: MatchesViewProps) {
         setsPlayed,
         pointsScored: points,
         highRun,
+        outcome,
+        matchType,
         notes,
       });
       setAdvName("");
       setPoints(0);
       setHighRun(0);
       setSetsPlayed(1);
+      setOutcome(null);
+      setMatchType("Friendly");
       setNotes("");
       setShowAdd(false);
       await onMatchesChanged();
@@ -206,6 +219,57 @@ export function MatchesView({ matches, onMatchesChanged }: MatchesViewProps) {
               </div>
             </div>
 
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1 block">
+                  Match Type
+                </label>
+                <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
+                  {MATCH_TYPES.map((mt) => (
+                    <button
+                      key={mt}
+                      type="button"
+                      onClick={() => setMatchType(mt)}
+                      className={`py-2 rounded-lg text-xs font-bold transition-colors ${
+                        matchType === mt
+                          ? "bg-white text-slate-900 shadow-sm"
+                          : "text-slate-500"
+                      }`}
+                    >
+                      {mt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1 block">
+                  Outcome (opt.)
+                </label>
+                <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
+                  {MATCH_OUTCOMES.map((out) => (
+                    <button
+                      key={out}
+                      type="button"
+                      onClick={() =>
+                        setOutcome((prev) => (prev === out ? null : out))
+                      }
+                      className={`py-2 rounded-lg text-xs font-bold transition-colors ${
+                        outcome === out
+                          ? out === "Win"
+                            ? "bg-emerald-600 text-white shadow-sm"
+                            : out === "Loss"
+                              ? "bg-rose-600 text-white shadow-sm"
+                              : "bg-slate-700 text-white shadow-sm"
+                          : "text-slate-500"
+                      }`}
+                    >
+                      {out}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
             <div>
               <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1 block">
                 Notes (optional)
@@ -245,6 +309,28 @@ export function MatchesView({ matches, onMatchesChanged }: MatchesViewProps) {
                     vs {m.adversaryName}
                   </h4>
                   <div className="flex flex-wrap gap-1.5 mt-1">
+                    {m.outcome && (
+                      <span
+                        className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                          m.outcome === "Win"
+                            ? "bg-emerald-50 text-emerald-700"
+                            : m.outcome === "Loss"
+                              ? "bg-rose-50 text-rose-700"
+                              : "bg-slate-200 text-slate-700"
+                        }`}
+                      >
+                        {m.outcome}
+                      </span>
+                    )}
+                    <span
+                      className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
+                        m.matchType === "Competition"
+                          ? "bg-amber-50 text-amber-700"
+                          : "bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      {m.matchType || "Friendly"}
+                    </span>
                     <span className="text-xs font-semibold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full">
                       {m.adversaryLevel}
                     </span>

@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:seed-mock-db": "node scripts/generate-mock-db.mjs",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test": "node --test src/lib/recommendations.test.ts src/lib/transfer.test.ts src/lib/imageUtils.test.ts",
+    "test": "node --test src/lib/recommendations.test.ts src/lib/transfer.test.ts src/lib/imageUtils.test.ts src/lib/analytics.test.ts",
     "tauri": "tauri"
   },
   "dependencies": {

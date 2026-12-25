@@ -9,8 +9,10 @@ import {
   X,
 } from "lucide-react";
 import {
+  ERROR_CAUSES,
   GAME_MODALITIES,
   type DrillRecommendation,
+  type ErrorCause,
   type Skill,
   type TrainingSession,
 } from "../types.ts";
@@ -67,6 +69,7 @@ export function TrainingSessionView({
   const [seconds, setSeconds] = useState(0);
   const [score, setScore] = useState(0);
   const [attempts, setAttempts] = useState(0);
+  const [errorCauses, setErrorCauses] = useState<ErrorCause[]>([]);
   const [notes, setNotes] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [skillSortBy, setSkillSortBy] = useState<SortMode>("default");
@@ -226,6 +229,7 @@ export function TrainingSessionView({
     setSeconds(0);
     setScore(0);
     setAttempts(0);
+    setErrorCauses([]);
     setNotes("");
     setSaveError(null);
     setIsImageZoomed(false);
@@ -243,6 +247,7 @@ export function TrainingSessionView({
         score,
         attempts:
           activeDrill.evaluationType === "success_rate" ? attempts : null,
+        errorCauses,
         notes,
       });
       resetSessionState();
@@ -294,6 +299,46 @@ export function TrainingSessionView({
                   <span className="font-bold text-lg">{attempts}</span>
                 </div>
               )}
+            </div>
+
+            <div className="space-y-2 mb-5">
+              <label className="text-sm font-medium text-slate-400 block">
+                Main Error Causes (optional)
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {ERROR_CAUSES.map((cause) => {
+                  const selected = errorCauses.includes(cause);
+                  const subtitle =
+                    cause === "Technique"
+                      ? "Stroke / cueing"
+                      : cause === "Conception"
+                        ? "Decision / aim"
+                        : "Focus / protocol";
+                  return (
+                    <button
+                      key={cause}
+                      type="button"
+                      onClick={() =>
+                        setErrorCauses((prev) =>
+                          prev.includes(cause)
+                            ? prev.filter((c) => c !== cause)
+                            : [...prev, cause]
+                        )
+                      }
+                      className={`p-2.5 rounded-xl border text-left transition-colors ${
+                        selected
+                          ? "bg-amber-500/20 border-amber-400 text-amber-200"
+                          : "bg-slate-800 border-slate-700 text-slate-300 hover:border-slate-500"
+                      }`}
+                    >
+                      <div className="text-xs font-bold">{cause}</div>
+                      <div className="text-[10px] opacity-75 mt-0.5">
+                        {subtitle}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="space-y-2 mb-8">

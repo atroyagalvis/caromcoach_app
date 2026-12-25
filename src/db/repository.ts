@@ -1,15 +1,21 @@
 import Database from "@tauri-apps/plugin-sql";
-import type {
-  CaromExportBundle,
-  Difficulty,
-  DrillSummary,
-  EvaluationType,
-  ExportBundleKind,
-  ExportDrill,
-  ExportSkill,
-  MatchRecord,
-  Skill,
-  TrainingSession,
+import {
+  ERROR_CAUSES,
+  MATCH_OUTCOMES,
+  MATCH_TYPES,
+  type CaromExportBundle,
+  type Difficulty,
+  type DrillSummary,
+  type ErrorCause,
+  type EvaluationType,
+  type ExportBundleKind,
+  type ExportDrill,
+  type ExportSkill,
+  type MatchOutcome,
+  type MatchRecord,
+  type MatchType,
+  type Skill,
+  type TrainingSession,
 } from "../types.ts";
 import {
   buildExportBundle,
@@ -18,8 +24,59 @@ import {
 
 const DB_URL = "sqlite:caromcoach.db";
 
-let dbInstance: Database | null = null;
-let dbPromise: Promise<Database> | null = null;
+interface SqlDbClient {
+  select<T>(query: string, bindValues?: unknown[]): Promise<T>;
+  execute(
+    query: string,
+    bindValues?: unknown[]
+  ): Promise<{ rowsAffected?: number }>;
+}
+
+let dbInstance: SqlDbClient | null = null;
+let dbPromise: Promise<SqlDbClient> | null = null;
+
+const VALID_ERROR_CAUSES = new Set<string>(ERROR_CAUSES);
+const VALID_MATCH_OUTCOMES = new Set<string>(MATCH_OUTCOMES);
+const VALID_MATCH_TYPES = new Set<string>(MATCH_TYPES);
+
+function normalizeErrorCauses(causes: string[] | undefined): ErrorCause[] {
+  if (!Array.isArray(causes)) return [];
+  const seen = new Set<ErrorCause>();
+  const out: ErrorCause[] = [];
+  for (const c of causes) {
+    const trimmed = c.trim();
+    if (VALID_ERROR_CAUSES.has(trimmed) && !seen.has(trimmed as ErrorCause)) {
+      seen.add(trimmed as ErrorCause);
+      out.push(trimmed as ErrorCause);
+    }
+  }
+  return out;
+}
+
+function parseErrorCauses(raw: string | null | undefined): ErrorCause[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return normalizeErrorCauses(
+      parsed.filter((item): item is string => typeof item === "string")
+    );
+  } catch {
+    return [];
+  }
+}
+
+function parseMatchOutcome(raw: string | null | undefined): MatchOutcome | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  return VALID_MATCH_OUTCOMES.has(trimmed) ? (trimmed as MatchOutcome) : null;
+}
+
+function parseMatchType(raw: string | null | undefined): MatchType {
+  if (!raw) return "Friendly";
+  const trimmed = raw.trim();
+  return VALID_MATCH_TYPES.has(trimmed) ? (trimmed as MatchType) : "Friendly";
+}
 
 function generateId(prefix: string): string {
   if (
@@ -57,10 +114,44 @@ function parseModalities(raw: string | null | undefined): string[] {
   }
 }
 
-async function getDb(): Promise<Database> {
+async function getDb(): Promise<SqlDbClient> {
   if (dbInstance) return dbInstance;
   if (!dbPromise) {
     dbPromise = (async () => {
+      if (
+        import.meta.env.DEV &&
+        typeof window !== "undefined" &&
+        !("__TAURI_INTERNALS__" in window)
+      ) {
+        const devClient: SqlDbClient = {
+          async select<T>(query: string, bindValues: unknown[] = []): Promise<T> {
+            const res = await fetch("/__dev_sqlite/select", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ query, bindValues }),
+            });
+            if (!res.ok) {
+              throw new Error(await res.text());
+            }
+            return (await res.json()) as T;
+          },
+          async execute(query: string, bindValues: unknown[] = []) {
+            const res = await fetch("/__dev_sqlite/execute", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ query, bindValues }),
+            });
+            if (!res.ok) {
+              throw new Error(await res.text());
+            }
+            return (await res.json()) as { rowsAffected?: number };
+          },
+        };
+        await devClient.execute("PRAGMA foreign_keys = ON;");
+        dbInstance = devClient;
+        return devClient;
+      }
+
       const db = await Database.load(DB_URL);
       await db.execute("PRAGMA foreign_keys = ON;");
       try {
@@ -127,6 +218,7 @@ interface SessionRow {
   duration_seconds: number;
   score: number;
   attempts: number | null;
+  error_causes: string | null;
   notes: string | null;
   timestamp: number;
 }
@@ -140,6 +232,8 @@ interface MatchRow {
   sets_played: number;
   points_scored: number;
   high_run: number;
+  outcome: string | null;
+  match_type: string | null;
   notes: string | null;
   timestamp: number;
 }
@@ -557,7 +651,7 @@ export async function deleteDrill(id: string): Promise<void> {
 export async function getTrainingSessions(): Promise<TrainingSession[]> {
   const db = await getDb();
   const rows = await db.select<SessionRow[]>(
-    `SELECT id, skill_id, drill_id, duration_seconds, score, attempts, notes, timestamp
+    `SELECT id, skill_id, drill_id, duration_seconds, score, attempts, error_causes, notes, timestamp
      FROM training_sessions
      ORDER BY timestamp DESC`
   );
@@ -568,6 +662,7 @@ export async function getTrainingSessions(): Promise<TrainingSession[]> {
     durationSeconds: row.duration_seconds,
     score: row.score,
     attempts: row.attempts,
+    errorCauses: parseErrorCauses(row.error_causes),
     notes: row.notes ?? "",
     timestamp: row.timestamp,
   }));
@@ -579,6 +674,7 @@ export interface AddTrainingSessionInput {
   durationSeconds: number;
   score: number;
   attempts: number | null;
+  errorCauses?: ErrorCause[];
   notes: string;
   timestamp?: number;
 }
@@ -595,14 +691,15 @@ export async function addTrainingSession(
     score: Math.max(0, Math.round(input.score)),
     attempts:
       input.attempts !== null ? Math.max(0, Math.round(input.attempts)) : null,
+    errorCauses: normalizeErrorCauses(input.errorCauses),
     notes: input.notes.trim(),
     timestamp: input.timestamp ?? Date.now(),
   };
 
   await db.execute(
     `INSERT INTO training_sessions (
-       id, skill_id, drill_id, duration_seconds, score, attempts, notes, timestamp
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+       id, skill_id, drill_id, duration_seconds, score, attempts, error_causes, notes, timestamp
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
     [
       session.id,
       session.skillId,
@@ -610,6 +707,7 @@ export async function addTrainingSession(
       session.durationSeconds,
       session.score,
       session.attempts,
+      JSON.stringify(session.errorCauses),
       session.notes,
       session.timestamp,
     ]
@@ -628,12 +726,12 @@ export async function getMatches(limit?: number): Promise<MatchRecord[]> {
   const sql =
     limit !== undefined
       ? `SELECT id, game_modality, table_size, adversary_name, adversary_level,
-                sets_played, points_scored, high_run, notes, timestamp
+                sets_played, points_scored, high_run, outcome, match_type, notes, timestamp
          FROM matches
          ORDER BY timestamp DESC
          LIMIT $1`
       : `SELECT id, game_modality, table_size, adversary_name, adversary_level,
-                sets_played, points_scored, high_run, notes, timestamp
+                sets_played, points_scored, high_run, outcome, match_type, notes, timestamp
          FROM matches
          ORDER BY timestamp DESC`;
 
@@ -651,6 +749,8 @@ export async function getMatches(limit?: number): Promise<MatchRecord[]> {
     setsPlayed: row.sets_played,
     pointsScored: row.points_scored,
     highRun: row.high_run,
+    outcome: parseMatchOutcome(row.outcome),
+    matchType: parseMatchType(row.match_type),
     notes: row.notes ?? "",
     timestamp: row.timestamp,
   }));
@@ -664,6 +764,8 @@ export interface AddMatchInput {
   setsPlayed: number;
   pointsScored: number;
   highRun: number;
+  outcome?: MatchOutcome | null;
+  matchType?: MatchType;
   notes?: string;
   timestamp?: number;
 }
@@ -679,6 +781,8 @@ export async function addMatch(input: AddMatchInput): Promise<MatchRecord> {
     setsPlayed: Math.max(1, Math.round(input.setsPlayed)),
     pointsScored: Math.max(0, Math.round(input.pointsScored)),
     highRun: Math.max(0, Math.round(input.highRun)),
+    outcome: parseMatchOutcome(input.outcome ?? null),
+    matchType: parseMatchType(input.matchType ?? "Friendly"),
     notes: (input.notes ?? "").trim(),
     timestamp: input.timestamp ?? Date.now(),
   };
@@ -686,8 +790,8 @@ export async function addMatch(input: AddMatchInput): Promise<MatchRecord> {
   await db.execute(
     `INSERT INTO matches (
        id, game_modality, table_size, adversary_name, adversary_level,
-       sets_played, points_scored, high_run, notes, timestamp
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+       sets_played, points_scored, high_run, outcome, match_type, notes, timestamp
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
     [
       match.id,
       match.gameModality,
@@ -697,6 +801,8 @@ export async function addMatch(input: AddMatchInput): Promise<MatchRecord> {
       match.setsPlayed,
       match.pointsScored,
       match.highRun,
+      match.outcome,
+      match.matchType,
       match.notes,
       match.timestamp,
     ]
@@ -1011,8 +1117,8 @@ export async function importNormalizedBundle(
 
     const result = await db.execute(
       `INSERT OR IGNORE INTO training_sessions (
-         id, skill_id, drill_id, duration_seconds, score, attempts, notes, timestamp
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+         id, skill_id, drill_id, duration_seconds, score, attempts, error_causes, notes, timestamp
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
       [
         s.id,
         resolvedSkillId,
@@ -1020,6 +1126,7 @@ export async function importNormalizedBundle(
         s.durationSeconds,
         s.score,
         s.attempts,
+        JSON.stringify(normalizeErrorCauses(s.errorCauses)),
         s.notes,
         s.timestamp,
       ]
@@ -1032,8 +1139,8 @@ export async function importNormalizedBundle(
     const result = await db.execute(
       `INSERT OR IGNORE INTO matches (
          id, game_modality, table_size, adversary_name, adversary_level,
-         sets_played, points_scored, high_run, notes, timestamp
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+         sets_played, points_scored, high_run, outcome, match_type, notes, timestamp
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
       [
         m.id,
         m.gameModality,
@@ -1043,6 +1150,8 @@ export async function importNormalizedBundle(
         m.setsPlayed,
         m.pointsScored,
         m.highRun,
+        parseMatchOutcome(m.outcome),
+        parseMatchType(m.matchType),
         m.notes,
         m.timestamp,
       ]

@@ -12,6 +12,15 @@ export type Difficulty = "Beginner" | "Intermediate" | "Advanced";
 
 export type EvaluationType = "success_rate" | "streak" | "high_score";
 
+export const ERROR_CAUSES = ["Technique", "Conception", "Mental"] as const;
+export type ErrorCause = (typeof ERROR_CAUSES)[number];
+
+export const MATCH_OUTCOMES = ["Win", "Loss", "Draw"] as const;
+export type MatchOutcome = (typeof MATCH_OUTCOMES)[number];
+
+export const MATCH_TYPES = ["Friendly", "Competition"] as const;
+export type MatchType = (typeof MATCH_TYPES)[number];
+
 export interface DrillSummary {
   id: string;
   skillId: string;
@@ -50,6 +59,7 @@ export interface TrainingSession {
   durationSeconds: number;
   score: number;
   attempts: number | null;
+  errorCauses: ErrorCause[];
   notes: string;
   timestamp: number;
 }
@@ -63,6 +73,8 @@ export interface MatchRecord {
   setsPlayed: number;
   pointsScored: number;
   highRun: number;
+  outcome: MatchOutcome | null;
+  matchType: MatchType;
   notes: string;
   timestamp: number;
 }

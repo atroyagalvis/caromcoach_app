@@ -167,6 +167,7 @@ test("round-trips full backup bundle with sessions and matches", () => {
       durationSeconds: 300,
       score: 8,
       attempts: 10,
+      errorCauses: ["Technique", "Conception"],
       notes: "Good stroke",
       timestamp: NOW,
     },
@@ -181,6 +182,8 @@ test("round-trips full backup bundle with sessions and matches", () => {
       setsPlayed: 15,
       pointsScored: 45,
       highRun: 12,
+      outcome: "Win",
+      matchType: "Competition",
       notes: "",
       timestamp: NOW,
     },
@@ -221,7 +224,13 @@ test("round-trips full backup bundle with sessions and matches", () => {
   assert.equal(parsed.ok, true);
   assert.equal(parsed.bundle?.kind, "full_backup");
   assert.equal(parsed.bundle?.sessions.length, 1);
+  assert.deepEqual(parsed.bundle?.sessions[0].errorCauses, [
+    "Technique",
+    "Conception",
+  ]);
   assert.equal(parsed.bundle?.matches.length, 1);
+  assert.equal(parsed.bundle?.matches[0].outcome, "Win");
+  assert.equal(parsed.bundle?.matches[0].matchType, "Competition");
   assert.equal(parsed.preview?.newSessions, 1);
   assert.equal(parsed.preview?.newMatches, 1);
 });

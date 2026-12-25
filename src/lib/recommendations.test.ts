@@ -65,6 +65,7 @@ function makeSession(
     durationSeconds,
     score,
     attempts,
+    errorCauses: [],
     notes: "",
     timestamp: NOW - daysAgo * DAY_MS,
   };

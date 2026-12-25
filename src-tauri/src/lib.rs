@@ -74,6 +74,16 @@ pub fn run() {
             CREATE INDEX IF NOT EXISTS idx_drills_archived ON drills(archived_at);
         ",
         kind: MigrationKind::Up,
+    },
+    Migration {
+        version: 3,
+        description: "add_analytics_fields",
+        sql: "
+            ALTER TABLE training_sessions ADD COLUMN error_causes TEXT NOT NULL DEFAULT '[]';
+            ALTER TABLE matches ADD COLUMN outcome TEXT;
+            ALTER TABLE matches ADD COLUMN match_type TEXT NOT NULL DEFAULT 'Friendly';
+        ",
+        kind: MigrationKind::Up,
     }];
 
     tauri::Builder::default()

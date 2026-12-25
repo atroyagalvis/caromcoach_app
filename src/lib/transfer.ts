@@ -1,13 +1,19 @@
-import type {
-  CaromExportBundle,
-  Difficulty,
-  EvaluationType,
-  ExportBundleKind,
-  ExportDrill,
-  ExportSkill,
-  MatchRecord,
-  Skill,
-  TrainingSession,
+import {
+  ERROR_CAUSES,
+  MATCH_OUTCOMES,
+  MATCH_TYPES,
+  type CaromExportBundle,
+  type Difficulty,
+  type ErrorCause,
+  type EvaluationType,
+  type ExportBundleKind,
+  type ExportDrill,
+  type ExportSkill,
+  type MatchOutcome,
+  type MatchRecord,
+  type MatchType,
+  type Skill,
+  type TrainingSession,
 } from "../types.ts";
 
 const VALID_DIFFICULTIES = new Set<Difficulty>([
@@ -21,6 +27,38 @@ const VALID_EVAL_TYPES = new Set<EvaluationType>([
   "streak",
   "high_score",
 ]);
+
+const VALID_ERROR_CAUSES = new Set<string>(ERROR_CAUSES);
+const VALID_MATCH_OUTCOMES = new Set<string>(MATCH_OUTCOMES);
+const VALID_MATCH_TYPES = new Set<string>(MATCH_TYPES);
+
+function normalizeErrorCauses(raw: unknown): ErrorCause[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<ErrorCause>();
+  const out: ErrorCause[] = [];
+  for (const item of raw) {
+    if (typeof item === "string") {
+      const trimmed = item.trim();
+      if (VALID_ERROR_CAUSES.has(trimmed) && !seen.has(trimmed as ErrorCause)) {
+        seen.add(trimmed as ErrorCause);
+        out.push(trimmed as ErrorCause);
+      }
+    }
+  }
+  return out;
+}
+
+function normalizeMatchOutcome(raw: unknown): MatchOutcome | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return VALID_MATCH_OUTCOMES.has(trimmed) ? (trimmed as MatchOutcome) : null;
+}
+
+function normalizeMatchType(raw: unknown): MatchType {
+  if (typeof raw !== "string") return "Friendly";
+  const trimmed = raw.trim();
+  return VALID_MATCH_TYPES.has(trimmed) ? (trimmed as MatchType) : "Friendly";
+}
 
 export interface NormalizedImportDrill {
   id?: string;
@@ -370,6 +408,7 @@ export function parseAndValidateImport(
             typeof o.attempts === "number" && Number.isFinite(o.attempts)
               ? Math.max(0, Math.round(o.attempts))
               : null,
+          errorCauses: normalizeErrorCauses(o.errorCauses),
           notes: typeof o.notes === "string" ? o.notes : "",
           timestamp:
             typeof o.timestamp === "number" && Number.isFinite(o.timestamp)
@@ -427,6 +466,8 @@ export function parseAndValidateImport(
             typeof o.highRun === "number" && Number.isFinite(o.highRun)
               ? Math.max(0, Math.round(o.highRun))
               : 0,
+          outcome: normalizeMatchOutcome(o.outcome),
+          matchType: normalizeMatchType(o.matchType),
           notes: typeof o.notes === "string" ? o.notes : "",
           timestamp:
             typeof o.timestamp === "number" && Number.isFinite(o.timestamp)

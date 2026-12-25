@@ -207,9 +207,13 @@ export default function App() {
             }
           >
             <StatsView
+              skills={skills}
               matches={matches}
               sessions={sessions}
-              catalogStats={catalogStats}
+              onStartTraining={(skillId, drillId) => {
+                setInitialTraining({ skillId, drillId });
+                setView("training");
+              }}
             />
           </Suspense>
         )}

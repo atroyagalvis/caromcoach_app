@@ -28,3 +28,6 @@ Thumbs.db
 
 # Local training syllabi
 syllabi/
+
+# Dev-only one-time mock SQLite database (never exported to builds/APK)
+dev-mock/

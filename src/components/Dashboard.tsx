@@ -260,6 +260,18 @@ export function Dashboard({
                       )}
                     </div>
                   </div>
+                  {s.errorCauses.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {s.errorCauses.map((cause) => (
+                        <span
+                          key={cause}
+                          className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-100"
+                        >
+                          {cause}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   {s.notes && (
                     <div className="mt-1 text-xs text-slate-600 bg-slate-50 p-3 rounded-xl italic border border-slate-100">
                       "{s.notes}"
