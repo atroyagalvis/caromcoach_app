@@ -31,3 +31,9 @@ syllabi/
 
 # Dev-only one-time mock SQLite database (never exported to builds/APK)
 dev-mock/
+
+# Android release signing secrets (never commit!)
+src-tauri/gen/android/keystore.properties
+src-tauri/gen/android/keystore/
+*.jks
+*.keystore

@@ -37,14 +37,19 @@ First template built with **Tauri v2 + React (Vite/TypeScript) + local SQLite (`
    npm run tauri android init
    ```
 
-2. **Option A — Fastest standalone test (installable APK):**
+2. **Option A — Production release APK (signed & ready to install):**
    ```powershell
-   npm run tauri android build -- --apk --debug
+   # Fast single-ABI build for modern 64-bit Android phones
+   npm run tauri android build -- --apk --target aarch64
+
+   # Or universal APK (all Android architectures)
+   npm run tauri android build -- --apk
    ```
-   *(Depending on your Tauri CLI version, either `npm run tauri android build -- --apk --debug` or `npx tauri android build --apk --debug` works.)*
-   Transfer the generated `.apk` from:
-   `src-tauri\gen\android\app\build\outputs\apk\universal\debug\`
+   Transfer the generated `CaromCoach-v*.apk` from:
+   `src-tauri\gen\android\app\build\outputs\apk\universal\release\`
    to your phone (USB, Google Drive, or `adb install`) and tap to install.
+
+   *(For quick debug builds without release optimization, run `npm run tauri android build -- --apk --debug --target aarch64`, which outputs to `...\apk\universal\debug\`.)*
 
 3. **Option B — Live dev on your phone over USB (with hot reload):**
    - On your Android phone: **Settings → About phone → tap Build number 7 times** to unlock Developer Options, then enable **USB debugging**.
