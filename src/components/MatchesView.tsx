@@ -91,7 +91,7 @@ export function MatchesView({ matches, onMatchesChanged }: MatchesViewProps) {
         <div>
           <h1 className="text-2xl font-bold text-slate-800">Match Log</h1>
           <p className="text-sm text-slate-500">
-            Track performance over matches locally.
+            Track your match results and performance.
           </p>
         </div>
         <button

@@ -77,24 +77,19 @@ export function Dashboard({
       <header className="flex justify-between items-start gap-2">
         <div>
           <h2 className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-            CaromCoach · Local
+            CaromCoach
           </h2>
           <h1 className="text-2xl font-bold text-slate-900">Training Hub</h1>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onOpenTransfer}
-            className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition-colors"
-            aria-label="Backup and import data"
-            title="Backup / Import JSON"
-          >
-            <FileJson className="w-4 h-4" />
-          </button>
-          <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-100 px-2.5 py-1 rounded-full">
-            Offline Ready
-          </span>
-        </div>
+        <button
+          type="button"
+          onClick={onOpenTransfer}
+          className="p-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition-colors"
+          aria-label="Backup and import data"
+          title="Backup / Import"
+        >
+          <FileJson className="w-4 h-4" />
+        </button>
       </header>
 
       <div className="grid grid-cols-2 gap-4">
@@ -167,7 +162,7 @@ export function Dashboard({
             <div className="bg-slate-50 border border-dashed border-slate-200 rounded-2xl p-6 text-center text-slate-500 text-sm space-y-3">
               <p>
                 {totalDrills === 0
-                  ? "No active drills in your local database yet. Create skills & drills or import a JSON syllabus to unlock Smart Coach recommendations."
+                  ? "No active drills yet. Create skills & drills or import a syllabus to unlock Smart Coach recommendations."
                   : "Complete a session to start receiving tailored progression suggestions."}
               </p>
               {totalDrills === 0 && (

@@ -60,7 +60,7 @@ export default function App() {
         setErrorMessage(
           err instanceof Error
             ? err.message
-            : "Could not open local SQLite database. Make sure CaromCoach is running inside Tauri."
+            : "Could not load your training data. Please restart CaromCoach."
         );
       }
     }
@@ -125,7 +125,7 @@ export default function App() {
       <div className="h-[100dvh] bg-slate-950 flex flex-col items-center justify-center gap-4 text-white">
         <div className="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
         <p className="text-xs uppercase tracking-widest text-slate-400">
-          Opening local database...
+          Loading CaromCoach...
         </p>
       </div>
     );
@@ -136,7 +136,7 @@ export default function App() {
       <div className="mobile-container p-6 justify-center">
         <div className="bg-red-50 border border-red-200 rounded-2xl p-6 space-y-3 text-center">
           <h1 className="text-lg font-bold text-red-900">
-            Local Database Unavailable
+            Unable to Start CaromCoach
           </h1>
           <p className="text-sm text-red-700 leading-relaxed">{errorMessage}</p>
           <button

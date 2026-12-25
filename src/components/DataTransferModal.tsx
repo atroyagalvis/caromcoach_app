@@ -154,7 +154,7 @@ export function DataTransferModal({
           <div className="flex items-center gap-2">
             <FileJson className="w-5 h-5 text-blue-600" />
             <h2 className="text-lg font-bold text-slate-900">
-              Syllabus &amp; Local Backup
+              Syllabus &amp; Backup
             </h2>
           </div>
           <button
@@ -256,11 +256,11 @@ export function DataTransferModal({
 
             <div className="bg-slate-900 text-white rounded-2xl p-4 space-y-3">
               <div>
-                <h3 className="font-bold text-sm">Full Local Backup</h3>
+                <h3 className="font-bold text-sm">Full Backup</h3>
                 <p className="text-xs text-slate-300 mt-0.5">
                   {skills.length} skills · {totalDrills} drills ·{" "}
                   {sessions.length} sessions · {matches.length} matches (with
-                  diagrams). Save before reinstalling APKs.
+                  diagrams). Keep a copy safe or transfer to another device.
                 </p>
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -460,7 +460,7 @@ export function DataTransferModal({
                         className="mt-0.5"
                       />
                       <span>
-                        Replace my existing local{" "}
+                        Replace my existing{" "}
                         {parseResult.preview.kind === "full_backup"
                           ? "skills, drills, sessions, and matches"
                           : "skills, drills, and their sessions"}{" "}

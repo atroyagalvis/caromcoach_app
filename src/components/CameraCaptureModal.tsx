@@ -347,7 +347,7 @@ export function CameraCaptureModal({
 
         {(cameraState === "starting" || cameraState === "error") && (
           <div className="text-center text-[11px] text-slate-500">
-            Photos are resized and saved locally on your device.
+            Photos are automatically resized for fast loading.
           </div>
         )}
       </div>

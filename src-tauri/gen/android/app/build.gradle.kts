@@ -14,6 +14,11 @@ val tauriProperties = Properties().apply {
     }
 }
 
+base {
+    val appVersion = tauriProperties.getProperty("tauri.android.versionName", "1.0.0")
+    archivesName.set("CaromCoach-v$appVersion")
+}
+
 android {
     compileSdk = 37
     namespace = "com.caromcoach.app"

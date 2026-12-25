@@ -433,7 +433,7 @@ export function DrillFormModal({
 
           <div>
             <label className="block text-xs font-bold text-slate-500 mb-1">
-              Instruction Photo / Diagram (Stored Locally)
+              Instruction Photo / Diagram
             </label>
             {instructionUrl && (
               <div className="mb-2 relative">
