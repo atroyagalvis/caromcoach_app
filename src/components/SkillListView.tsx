@@ -4,6 +4,8 @@ import {
   Archive,
   ArrowDown,
   ArrowUp,
+  ChevronDown,
+  ChevronUp,
   FileJson,
   Image as ImageIcon,
   Pencil,
@@ -40,6 +42,9 @@ export function SkillListView({
   const [selectedModality, setSelectedModality] = useState<string>("ALL");
   const [showArchived, setShowArchived] = useState(false);
   const [reordering, setReordering] = useState(false);
+  const [expandedSkillIds, setExpandedSkillIds] = useState<Set<string>>(
+    () => new Set()
+  );
 
   const [skillModalState, setSkillModalState] = useState<
     { mode: "create" } | { mode: "edit"; skill: Skill } | null
@@ -116,6 +121,32 @@ export function SkillListView({
         );
       });
   }, [skills, showArchived, selectedModality]);
+
+  const allDisplayedExpanded =
+    displayedSkills.length > 0 &&
+    displayedSkills.every(({ skill }) => expandedSkillIds.has(skill.id));
+
+  function toggleSkillExpanded(skillId: string) {
+    setExpandedSkillIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(skillId)) {
+        next.delete(skillId);
+      } else {
+        next.add(skillId);
+      }
+      return next;
+    });
+  }
+
+  function handleToggleAllExpanded() {
+    if (allDisplayedExpanded) {
+      setExpandedSkillIds(new Set());
+    } else {
+      setExpandedSkillIds(
+        new Set(displayedSkills.map(({ skill }) => skill.id))
+      );
+    }
+  }
 
   async function openImagePreview(drill: DrillSummary) {
     try {
@@ -207,22 +238,46 @@ export function SkillListView({
             ))}
           </div>
 
-          {archivedCount > 0 && (
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowArchived((v) => !v)}
-                className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full border transition-colors ${
-                  showArchived
-                    ? "bg-amber-50 text-amber-800 border-amber-200"
-                    : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100"
-                }`}
-              >
-                <Archive className="w-3.5 h-3.5" />
-                {showArchived
-                  ? `Hiding Archived (${archivedCount})`
-                  : `Show Archived (${archivedCount})`}
-              </button>
+          {(displayedSkills.length > 0 || archivedCount > 0) && (
+            <div className="flex items-center justify-between gap-2">
+              {displayedSkills.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={handleToggleAllExpanded}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full border bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 transition-colors"
+                >
+                  {allDisplayedExpanded ? (
+                    <>
+                      <ChevronUp className="w-3.5 h-3.5" />
+                      Collapse All
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="w-3.5 h-3.5" />
+                      Expand All
+                    </>
+                  )}
+                </button>
+              ) : (
+                <span />
+              )}
+
+              {archivedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowArchived((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full border transition-colors ${
+                    showArchived
+                      ? "bg-amber-50 text-amber-800 border-amber-200"
+                      : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100"
+                  }`}
+                >
+                  <Archive className="w-3.5 h-3.5" />
+                  {showArchived
+                    ? `Hiding Archived (${archivedCount})`
+                    : `Show Archived (${archivedCount})`}
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -302,7 +357,17 @@ export function SkillListView({
               : 0
           }
           onClose={() => setDrillModalState(null)}
-          onSaved={onSkillsUpdated}
+          onSaved={async () => {
+            if (drillModalState.mode === "create") {
+              const targetSkillId = drillModalState.defaultSkillId;
+              setExpandedSkillIds((prev) => {
+                const next = new Set(prev);
+                next.add(targetSkillId);
+                return next;
+              });
+            }
+            await onSkillsUpdated();
+          }}
         />
       )}
 
@@ -344,9 +409,14 @@ export function SkillListView({
           filter.
         </div>
       ) : (
-        <div className="space-y-6">
+        <div className="space-y-3">
           {displayedSkills.map(({ skill, visibleDrills }) => {
             const isArchived = skill.archivedAt !== null;
+            const isExpanded = expandedSkillIds.has(skill.id);
+            const panelId = `skill-drills-${skill.id}`;
+            const untaggedInSkill = visibleDrills.filter(
+              (d) => d.archivedAt === null && !drillHasModality(d)
+            ).length;
             const activeIndex = activeSkillsOrdered.findIndex(
               (s) => s.id === skill.id
             );
@@ -359,25 +429,97 @@ export function SkillListView({
             return (
               <div
                 key={skill.id}
-                className={`space-y-3 ${isArchived ? "opacity-65" : ""}`}
+                className={`rounded-2xl border p-3.5 transition-colors ${
+                  isExpanded
+                    ? "bg-slate-50/80 border-blue-200/80"
+                    : "bg-white border-slate-200/80 shadow-xs"
+                } ${isArchived ? "opacity-65" : ""}`}
               >
-                <div className="flex items-center gap-2">
-                  <span className="text-2xl flex-shrink-0">{skill.icon}</span>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="font-bold text-slate-900 underline decoration-blue-500/30 decoration-4 underline-offset-4 truncate">
-                        {skill.name}
-                      </h3>
-                      {isArchived && (
-                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                          Archived
-                        </span>
+                <div className="space-y-2.5">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleSkillExpanded(skill.id)}
+                      aria-expanded={isExpanded}
+                      aria-controls={panelId}
+                      className="flex items-center gap-2 flex-1 min-w-0 text-left group"
+                    >
+                      <span className="text-2xl flex-shrink-0">
+                        {skill.icon}
+                      </span>
+                      <div className="flex items-center gap-2 flex-wrap min-w-0">
+                        <h3 className="font-bold text-slate-900 group-hover:text-blue-700 underline decoration-blue-500/30 decoration-4 underline-offset-4 truncate transition-colors">
+                          {skill.name}
+                        </h3>
+                        {isArchived && (
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                            Archived
+                          </span>
+                        )}
+                      </div>
+                    </button>
+
+                    <div className="flex items-center gap-1 flex-shrink-0">
+                      {!isArchived && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={!canMoveUp || reordering}
+                            onClick={() => handleReorderSkill(skill.id, "up")}
+                            className="p-1.5 rounded-lg bg-slate-100/80 text-slate-500 hover:bg-slate-200 disabled:opacity-25 transition-colors"
+                            aria-label={`Increase priority of ${skill.name}`}
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!canMoveDown || reordering}
+                            onClick={() => handleReorderSkill(skill.id, "down")}
+                            className="p-1.5 rounded-lg bg-slate-100/80 text-slate-500 hover:bg-slate-200 disabled:opacity-25 transition-colors"
+                            aria-label={`Decrease priority of ${skill.name}`}
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDrillModalState({
+                                mode: "create",
+                                defaultSkillId: skill.id,
+                              })
+                            }
+                            className="p-1.5 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 transition-colors"
+                            aria-label={`Add drill to ${skill.name}`}
+                            title="Add drill"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </>
                       )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSkillModalState({ mode: "edit", skill })
+                        }
+                        className="p-1.5 rounded-lg bg-slate-100/80 text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+                        aria-label={`Edit ${skill.name}`}
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
                     </div>
-                    <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-                      <span className="text-[10px] font-bold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
                         Prio {skill.priority}
                       </span>
+                      {untaggedInSkill > 0 && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">
+                          <AlertTriangle className="w-3 h-3" />
+                          {untaggedInSkill} untagged
+                        </span>
+                      )}
                       {skill.modalities.map((m) => (
                         <span
                           key={m}
@@ -387,182 +529,170 @@ export function SkillListView({
                         </span>
                       ))}
                     </div>
-                  </div>
 
-                  <div className="flex items-center gap-1 flex-shrink-0">
-                    {!isArchived && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={!canMoveUp || reordering}
-                          onClick={() => handleReorderSkill(skill.id, "up")}
-                          className="p-1.5 rounded-lg bg-slate-50 text-slate-500 hover:bg-slate-200 disabled:opacity-25 transition-colors"
-                          aria-label={`Increase priority of ${skill.name}`}
-                        >
-                          <ArrowUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!canMoveDown || reordering}
-                          onClick={() => handleReorderSkill(skill.id, "down")}
-                          className="p-1.5 rounded-lg bg-slate-50 text-slate-500 hover:bg-slate-200 disabled:opacity-25 transition-colors"
-                          aria-label={`Decrease priority of ${skill.name}`}
-                        >
-                          <ArrowDown className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDrillModalState({
-                              mode: "create",
-                              defaultSkillId: skill.id,
-                            })
-                          }
-                          className="p-1.5 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 transition-colors"
-                          aria-label={`Add drill to ${skill.name}`}
-                          title="Add drill"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
-                      </>
-                    )}
                     <button
                       type="button"
-                      onClick={() =>
-                        setSkillModalState({ mode: "edit", skill })
+                      onClick={() => toggleSkillExpanded(skill.id)}
+                      aria-expanded={isExpanded}
+                      aria-controls={panelId}
+                      aria-label={
+                        isExpanded
+                          ? `Collapse drills for ${skill.name}`
+                          : `Expand drills for ${skill.name}`
                       }
-                      className="p-1.5 rounded-lg bg-slate-50 text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition-colors"
-                      aria-label={`Edit ${skill.name}`}
+                      className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full border transition-colors flex-shrink-0 ${
+                        isExpanded
+                          ? "bg-blue-600 text-white border-blue-600 hover:bg-blue-700"
+                          : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200"
+                      }`}
                     >
-                      <Pencil className="w-3.5 h-3.5" />
+                      <span>
+                        {visibleDrills.length}{" "}
+                        {visibleDrills.length === 1 ? "drill" : "drills"}
+                      </span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                          isExpanded ? "rotate-180" : ""
+                        }`}
+                      />
                     </button>
                   </div>
                 </div>
 
-                {visibleDrills.length === 0 ? (
-                  <div className="bg-slate-50 border border-dashed border-slate-200 rounded-2xl p-4 text-center text-xs text-slate-400">
-                    No drills yet.{" "}
-                    {!isArchived && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDrillModalState({
-                            mode: "create",
-                            defaultSkillId: skill.id,
-                          })
-                        }
-                        className="text-blue-600 font-bold hover:underline"
-                      >
-                        Add first drill
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {visibleDrills.map((drill) => {
-                      const dStats = catalogStats.drillStats.get(drill.id);
-                      const drillArchived = drill.archivedAt !== null;
-                      const missingModality = !drillHasModality(drill);
+                {isExpanded && (
+                  <div
+                    id={panelId}
+                    className="mt-3 pt-3 border-t border-slate-200/70 animate-fade-in"
+                  >
+                    {visibleDrills.length === 0 ? (
+                      <div className="bg-white border border-dashed border-slate-200 rounded-2xl p-4 text-center text-xs text-slate-400">
+                        No drills yet.{" "}
+                        {!isArchived && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDrillModalState({
+                                mode: "create",
+                                defaultSkillId: skill.id,
+                              })
+                            }
+                            className="text-blue-600 font-bold hover:underline"
+                          >
+                            Add first drill
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {visibleDrills.map((drill) => {
+                          const dStats = catalogStats.drillStats.get(drill.id);
+                          const drillArchived = drill.archivedAt !== null;
+                          const missingModality = !drillHasModality(drill);
 
-                      return (
-                        <div
-                          key={drill.id}
-                          className={`bg-white border p-4 rounded-2xl shadow-sm text-left w-full ${
-                            missingModality
-                              ? "border-amber-300 bg-amber-50/30"
-                              : "border-slate-100"
-                          } ${drillArchived ? "opacity-65" : ""}`}
-                        >
-                          <div className="flex justify-between items-start gap-3">
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <h4 className="font-semibold text-sm text-slate-900">
-                                  {drill.name}
-                                </h4>
-                                {drillArchived && (
-                                  <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
-                                    Archived
+                          return (
+                            <div
+                              key={drill.id}
+                              className={`bg-white border p-4 rounded-2xl shadow-sm text-left w-full ${
+                                missingModality
+                                  ? "border-amber-300 bg-amber-50/30"
+                                  : "border-slate-100"
+                              } ${drillArchived ? "opacity-65" : ""}`}
+                            >
+                              <div className="flex justify-between items-start gap-3">
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <h4 className="font-semibold text-sm text-slate-900">
+                                      {drill.name}
+                                    </h4>
+                                    {drillArchived && (
+                                      <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                                        Archived
+                                      </span>
+                                    )}
+                                  </div>
+                                  {drill.description && (
+                                    <p className="text-xs text-slate-500 mt-1 line-clamp-2">
+                                      {drill.description}
+                                    </p>
+                                  )}
+                                  <div className="flex flex-wrap gap-1 mt-2">
+                                    {missingModality ? (
+                                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">
+                                        <AlertTriangle className="w-3 h-3" />
+                                        Missing modality (ignored)
+                                      </span>
+                                    ) : (
+                                      drill.modalities.map((m) => (
+                                        <span
+                                          key={m}
+                                          className="text-[10px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full"
+                                        >
+                                          {m}
+                                        </span>
+                                      ))
+                                    )}
+                                  </div>
+                                </div>
+                                <div className="flex flex-col items-end gap-2 flex-shrink-0">
+                                  <span
+                                    className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase whitespace-nowrap ${
+                                      drill.difficulty === "Beginner"
+                                        ? "bg-green-50 text-green-600"
+                                        : drill.difficulty === "Intermediate"
+                                          ? "bg-orange-50 text-orange-600"
+                                          : "bg-red-50 text-red-600"
+                                    }`}
+                                  >
+                                    {drill.difficulty}
                                   </span>
-                                )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDrillModalState({
+                                        mode: "edit",
+                                        drill,
+                                      })
+                                    }
+                                    className="p-1.5 bg-slate-50 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                                    aria-label={`Edit ${drill.name}`}
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
                               </div>
-                              {drill.description && (
-                                <p className="text-xs text-slate-500 mt-1 line-clamp-2">
-                                  {drill.description}
-                                </p>
-                              )}
-                              <div className="flex flex-wrap gap-1 mt-2">
-                                {missingModality ? (
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">
-                                    <AlertTriangle className="w-3 h-3" />
-                                    Missing modality (ignored)
+                              <div className="mt-3 flex items-center justify-between gap-4 text-[10px] font-bold text-slate-400 tracking-wider uppercase">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="flex items-center gap-1">
+                                    <Target className="w-3 h-3" /> Target:{" "}
+                                    {drill.targetValue}
+                                    {drill.evaluationType === "success_rate" &&
+                                    drill.attemptsPerSet
+                                      ? ` / ${drill.attemptsPerSet}`
+                                      : ""}{" "}
+                                    ({drill.evaluationType.replace("_", " ")})
                                   </span>
-                                ) : (
-                                  drill.modalities.map((m) => (
-                                    <span
-                                      key={m}
-                                      className="text-[10px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full"
-                                    >
-                                      {m}
+                                  {dStats && dStats.sessionCount > 0 && (
+                                    <span className="text-slate-500">
+                                      · {dStats.sessionCount} ses.
                                     </span>
-                                  ))
+                                  )}
+                                </div>
+                                {drill.hasInstructionImage && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openImagePreview(drill)}
+                                    className="text-blue-500 hover:underline flex items-center gap-1 flex-shrink-0"
+                                  >
+                                    <ImageIcon className="w-3 h-3" />
+                                    View Diagram
+                                  </button>
                                 )}
                               </div>
                             </div>
-                            <div className="flex flex-col items-end gap-2 flex-shrink-0">
-                              <span
-                                className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase whitespace-nowrap ${
-                                  drill.difficulty === "Beginner"
-                                    ? "bg-green-50 text-green-600"
-                                    : drill.difficulty === "Intermediate"
-                                      ? "bg-orange-50 text-orange-600"
-                                      : "bg-red-50 text-red-600"
-                                }`}
-                              >
-                                {drill.difficulty}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setDrillModalState({ mode: "edit", drill })
-                                }
-                                className="p-1.5 bg-slate-50 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                                aria-label={`Edit ${drill.name}`}
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                          <div className="mt-3 flex items-center justify-between gap-4 text-[10px] font-bold text-slate-400 tracking-wider uppercase">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="flex items-center gap-1">
-                                <Target className="w-3 h-3" /> Target:{" "}
-                                {drill.targetValue}
-                                {drill.evaluationType === "success_rate" &&
-                                drill.attemptsPerSet
-                                  ? ` / ${drill.attemptsPerSet}`
-                                  : ""}{" "}
-                                ({drill.evaluationType.replace("_", " ")})
-                              </span>
-                              {dStats && dStats.sessionCount > 0 && (
-                                <span className="text-slate-500">
-                                  · {dStats.sessionCount} ses.
-                                </span>
-                              )}
-                            </div>
-                            {drill.hasInstructionImage && (
-                              <button
-                                type="button"
-                                onClick={() => openImagePreview(drill)}
-                                className="text-blue-500 hover:underline flex items-center gap-1 flex-shrink-0"
-                              >
-                                <ImageIcon className="w-3 h-3" />
-                                View Diagram
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
