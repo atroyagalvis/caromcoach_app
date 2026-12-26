@@ -31,6 +31,7 @@ interface DataTransferModalProps {
   programs?: TrainingProgram[];
   sessions: TrainingSession[];
   matches: MatchRecord[];
+  initialTab?: "export" | "import";
   onClose: () => void;
   onImported: () => Promise<void> | void;
 }
@@ -40,10 +41,11 @@ export function DataTransferModal({
   programs = [],
   sessions,
   matches,
+  initialTab = "export",
   onClose,
   onImported,
 }: DataTransferModalProps) {
-  const [tab, setTab] = useState<"export" | "import">("export");
+  const [tab, setTab] = useState<"export" | "import">(initialTab);
   const [includeImages, setIncludeImages] = useState(true);
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);

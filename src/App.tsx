@@ -27,6 +27,14 @@ import { TrainingSessionView } from "./components/TrainingSessionView.tsx";
 import { SkillListView } from "./components/SkillListView.tsx";
 import { MatchesView } from "./components/MatchesView.tsx";
 import { DataTransferModal } from "./components/DataTransferModal.tsx";
+import {
+  OnboardingTutorialModal,
+  type TutorialCompletionAction,
+} from "./components/OnboardingTutorialModal.tsx";
+import {
+  markTutorialSeen,
+  shouldShowFirstTimeTutorial,
+} from "./lib/tutorial.ts";
 
 const StatsView = lazy(() =>
   import("./components/StatsView.tsx").then((m) => ({ default: m.StatsView }))
@@ -37,6 +45,13 @@ export default function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [view, setView] = useState<AppView>("dashboard");
   const [showTransferModal, setShowTransferModal] = useState(false);
+  const [transferInitialTab, setTransferInitialTab] = useState<
+    "export" | "import"
+  >("export");
+  const [tutorialState, setTutorialState] = useState<{
+    open: boolean;
+    isFirstRun: boolean;
+  }>({ open: false, isFirstRun: false });
 
   const [skills, setSkills] = useState<Skill[]>([]);
   const [programs, setPrograms] = useState<TrainingProgram[]>([]);
@@ -97,6 +112,9 @@ export default function App() {
         if (cancelled) return;
         await loadAll();
         if (cancelled) return;
+        if (shouldShowFirstTimeTutorial()) {
+          setTutorialState({ open: true, isFirstRun: true });
+        }
         setStatus("ready");
       } catch (err) {
         if (cancelled) return;
@@ -160,6 +178,41 @@ export default function App() {
     },
     [refreshSessions]
   );
+
+  const handleOpenTransfer = useCallback((initialTab: "export" | "import" = "export") => {
+    setTransferInitialTab(initialTab);
+    setShowTransferModal(true);
+  }, []);
+
+  const handleOpenTutorial = useCallback(() => {
+    setTutorialState({ open: true, isFirstRun: false });
+  }, []);
+
+  const handleCompleteTutorial = useCallback(
+    (action: TutorialCompletionAction = "none") => {
+      markTutorialSeen("completed");
+      setTutorialState({ open: false, isFirstRun: false });
+      if (action === "import_syllabus") {
+        handleOpenTransfer("import");
+      } else if (action === "open_skills") {
+        setSkillsSubTab("skills");
+        setView("skills");
+      } else if (action === "open_programs") {
+        setSkillsSubTab("programs");
+        setView("skills");
+      }
+    },
+    [handleOpenTransfer]
+  );
+
+  const handleSkipTutorial = useCallback(() => {
+    setTutorialState((prev) => {
+      if (prev.isFirstRun) {
+        markTutorialSeen("skipped");
+      }
+      return { open: false, isFirstRun: false };
+    });
+  }, []);
 
   const activeProgram = useMemo(
     () => programs.find((p) => p.isActive && p.archivedAt === null) ?? null,
@@ -261,7 +314,8 @@ export default function App() {
             onResumeSkillSession={() => setView("training")}
             onStartTraining={handleStartTraining}
             onDeleteSession={handleDeleteSession}
-            onOpenTransfer={() => setShowTransferModal(true)}
+            onOpenTransfer={() => handleOpenTransfer("export")}
+            onOpenTutorial={handleOpenTutorial}
             onGoToSkills={() => {
               setSkillsSubTab("skills");
               setView("skills");
@@ -318,7 +372,7 @@ export default function App() {
             onSkillsUpdated={refreshSkills}
             onProgramsUpdated={refreshPrograms}
             onSelectProgram={handleSelectProgram}
-            onOpenTransfer={() => setShowTransferModal(true)}
+            onOpenTransfer={() => handleOpenTransfer("export")}
           />
         )}
         {view === "matches" && (
@@ -356,8 +410,18 @@ export default function App() {
           programs={programs}
           sessions={sessions}
           matches={matches}
+          initialTab={transferInitialTab}
           onClose={() => setShowTransferModal(false)}
           onImported={loadAll}
+        />
+      )}
+
+      {tutorialState.open && (
+        <OnboardingTutorialModal
+          isFirstRun={tutorialState.isFirstRun}
+          hasExistingDrills={totalEligibleDrills > 0}
+          onComplete={handleCompleteTutorial}
+          onSkip={handleSkipTutorial}
         />
       )}
 

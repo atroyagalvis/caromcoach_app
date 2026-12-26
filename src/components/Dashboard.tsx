@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Clock,
   FileJson,
+  HelpCircle,
   History,
   Sparkles,
   Target,
@@ -38,6 +39,7 @@ interface DashboardProps {
   onStartTraining: (skillId: string, drillId: string) => void;
   onDeleteSession: (sessionId: string) => Promise<void> | void;
   onOpenTransfer: () => void;
+  onOpenTutorial?: () => void;
   onGoToSkills: () => void;
 }
 
@@ -76,6 +78,7 @@ export function Dashboard({
   onStartTraining,
   onDeleteSession,
   onOpenTransfer,
+  onOpenTutorial,
   onGoToSkills,
 }: DashboardProps) {
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
@@ -107,15 +110,28 @@ export function Dashboard({
           </h2>
           <h1 className="text-2xl font-bold text-slate-900">Training Hub</h1>
         </div>
-        <button
-          type="button"
-          onClick={onOpenTransfer}
-          className="p-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition-colors"
-          aria-label="Backup and import data"
-          title="Backup / Import"
-        >
-          <FileJson className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-2">
+          {onOpenTutorial && (
+            <button
+              type="button"
+              onClick={onOpenTutorial}
+              className="p-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition-colors"
+              aria-label="Open usage tutorial"
+              title="How to use CaromCoach"
+            >
+              <HelpCircle className="w-4 h-4" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onOpenTransfer}
+            className="p-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition-colors"
+            aria-label="Backup and import data"
+            title="Backup / Import"
+          >
+            <FileJson className="w-4 h-4" />
+          </button>
+        </div>
       </header>
 
       {onSelectProgram && (
