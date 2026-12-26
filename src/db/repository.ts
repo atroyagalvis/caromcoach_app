@@ -10,11 +10,14 @@ import {
   type EvaluationType,
   type ExportBundleKind,
   type ExportDrill,
+  type ExportProgram,
   type ExportSkill,
   type MatchOutcome,
   type MatchRecord,
   type MatchType,
+  type ProgramSkillAssignment,
   type Skill,
+  type TrainingProgram,
   type TrainingSession,
 } from "../types.ts";
 import {
@@ -215,6 +218,7 @@ interface SessionRow {
   id: string;
   skill_id: string;
   drill_id: string;
+  session_group_id: string | null;
   duration_seconds: number;
   score: number;
   attempts: number | null;
@@ -236,6 +240,28 @@ interface MatchRow {
   match_type: string | null;
   notes: string | null;
   timestamp: number;
+}
+
+interface ProgramRow {
+  id: string;
+  name: string;
+  discipline: string | null;
+  description: string | null;
+  goal_notes: string | null;
+  weekly_minutes_target: number | null;
+  target_match_average: number | null;
+  target_high_run: number | null;
+  is_active: number;
+  archived_at: number | null;
+  created_at: number;
+}
+
+interface ProgramSkillRow {
+  program_id: string;
+  skill_id: string;
+  priority: number;
+  target_mastery_pct: number | null;
+  sort_order: number;
 }
 
 export async function getSkillsWithDrills(): Promise<Skill[]> {
@@ -651,7 +677,7 @@ export async function deleteDrill(id: string): Promise<void> {
 export async function getTrainingSessions(): Promise<TrainingSession[]> {
   const db = await getDb();
   const rows = await db.select<SessionRow[]>(
-    `SELECT id, skill_id, drill_id, duration_seconds, score, attempts, error_causes, notes, timestamp
+    `SELECT id, skill_id, drill_id, session_group_id, duration_seconds, score, attempts, error_causes, notes, timestamp
      FROM training_sessions
      ORDER BY timestamp DESC`
   );
@@ -659,6 +685,7 @@ export async function getTrainingSessions(): Promise<TrainingSession[]> {
     id: row.id,
     skillId: row.skill_id,
     drillId: row.drill_id,
+    sessionGroupId: row.session_group_id ?? null,
     durationSeconds: row.duration_seconds,
     score: row.score,
     attempts: row.attempts,
@@ -671,6 +698,7 @@ export async function getTrainingSessions(): Promise<TrainingSession[]> {
 export interface AddTrainingSessionInput {
   skillId: string;
   drillId: string;
+  sessionGroupId?: string | null;
   durationSeconds: number;
   score: number;
   attempts: number | null;
@@ -687,6 +715,7 @@ export async function addTrainingSession(
     id: generateId("ses"),
     skillId: input.skillId,
     drillId: input.drillId,
+    sessionGroupId: input.sessionGroupId?.trim() || null,
     durationSeconds: Math.max(0, Math.round(input.durationSeconds)),
     score: Math.max(0, Math.round(input.score)),
     attempts:
@@ -698,12 +727,13 @@ export async function addTrainingSession(
 
   await db.execute(
     `INSERT INTO training_sessions (
-       id, skill_id, drill_id, duration_seconds, score, attempts, error_causes, notes, timestamp
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+       id, skill_id, drill_id, session_group_id, duration_seconds, score, attempts, error_causes, notes, timestamp
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
     [
       session.id,
       session.skillId,
       session.drillId,
+      session.sessionGroupId ?? null,
       session.durationSeconds,
       session.score,
       session.attempts,
@@ -816,6 +846,252 @@ export async function deleteMatch(id: string): Promise<void> {
   await db.execute("DELETE FROM matches WHERE id = $1", [id]);
 }
 
+// ---------------------------------------------------------------------------
+// Training Programs CRUD
+// ---------------------------------------------------------------------------
+
+export async function getTrainingPrograms(): Promise<TrainingProgram[]> {
+  const db = await getDb();
+  const [programRows, assignmentRows] = await Promise.all([
+    db.select<ProgramRow[]>(
+      `SELECT id, name, discipline, description, goal_notes,
+              weekly_minutes_target, target_match_average, target_high_run,
+              is_active, archived_at, created_at
+       FROM training_programs
+       ORDER BY is_active DESC, created_at DESC, name ASC`
+    ),
+    db.select<ProgramSkillRow[]>(
+      `SELECT program_id, skill_id, priority, target_mastery_pct, sort_order
+       FROM program_skills
+       ORDER BY priority DESC, sort_order ASC`
+    ),
+  ]);
+
+  const byProgram = new Map<string, ProgramSkillAssignment[]>();
+  for (const row of assignmentRows) {
+    const item: ProgramSkillAssignment = {
+      skillId: row.skill_id,
+      priority: Math.max(1, row.priority),
+      targetMasteryPct: row.target_mastery_pct ?? null,
+      sortOrder: row.sort_order ?? 0,
+    };
+    const list = byProgram.get(row.program_id);
+    if (list) list.push(item);
+    else byProgram.set(row.program_id, [item]);
+  }
+
+  return programRows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    discipline: row.discipline && row.discipline.trim() ? row.discipline.trim() : null,
+    description: row.description ?? "",
+    goalNotes: row.goal_notes ?? "",
+    weeklyMinutesTarget: row.weekly_minutes_target ?? null,
+    targetMatchAverage: row.target_match_average ?? null,
+    targetHighRun: row.target_high_run ?? null,
+    isActive: row.is_active === 1,
+    archivedAt: row.archived_at ?? null,
+    createdAt: row.created_at,
+    skills: byProgram.get(row.id) ?? [],
+  }));
+}
+
+export interface UpsertTrainingProgramInput {
+  id?: string;
+  name: string;
+  discipline: string | null;
+  description?: string;
+  goalNotes?: string;
+  weeklyMinutesTarget?: number | null;
+  targetMatchAverage?: number | null;
+  targetHighRun?: number | null;
+  isActive?: boolean;
+  skills: ProgramSkillAssignment[];
+}
+
+function normalizeProgramAssignments(
+  skills: ProgramSkillAssignment[]
+): ProgramSkillAssignment[] {
+  const seen = new Set<string>();
+  const out: ProgramSkillAssignment[] = [];
+  for (let i = 0; i < skills.length; i++) {
+    const s = skills[i];
+    if (!s.skillId || seen.has(s.skillId)) continue;
+    seen.add(s.skillId);
+    out.push({
+      skillId: s.skillId,
+      priority: Math.max(1, Math.min(100, Math.round(s.priority || 10))),
+      targetMasteryPct:
+        s.targetMasteryPct !== null &&
+        s.targetMasteryPct !== undefined &&
+        Number.isFinite(s.targetMasteryPct)
+          ? Math.max(10, Math.min(100, Math.round(s.targetMasteryPct)))
+          : null,
+      sortOrder: Number.isFinite(s.sortOrder) ? Math.round(s.sortOrder) : i,
+    });
+  }
+  return out;
+}
+
+export async function addTrainingProgram(
+  input: UpsertTrainingProgramInput
+): Promise<TrainingProgram> {
+  const db = await getDb();
+  const trimmedName = input.name.trim();
+  if (!trimmedName) {
+    throw new Error("Program name is required.");
+  }
+
+  const normalizedSkills = normalizeProgramAssignments(input.skills);
+  const program: TrainingProgram = {
+    id: generateId("prg"),
+    name: trimmedName,
+    discipline: input.discipline?.trim() || null,
+    description: (input.description ?? "").trim(),
+    goalNotes: (input.goalNotes ?? "").trim(),
+    weeklyMinutesTarget:
+      input.weeklyMinutesTarget && input.weeklyMinutesTarget > 0
+        ? Math.round(input.weeklyMinutesTarget)
+        : null,
+    targetMatchAverage:
+      input.targetMatchAverage && input.targetMatchAverage > 0
+        ? Number(input.targetMatchAverage.toFixed(2))
+        : null,
+    targetHighRun:
+      input.targetHighRun && input.targetHighRun > 0
+        ? Math.round(input.targetHighRun)
+        : null,
+    isActive: Boolean(input.isActive),
+    archivedAt: null,
+    createdAt: Date.now(),
+    skills: normalizedSkills,
+  };
+
+  if (program.isActive) {
+    await db.execute("UPDATE training_programs SET is_active = 0");
+  }
+
+  await db.execute(
+    `INSERT INTO training_programs (
+       id, name, discipline, description, goal_notes,
+       weekly_minutes_target, target_match_average, target_high_run,
+       is_active, archived_at, created_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    [
+      program.id,
+      program.name,
+      program.discipline,
+      program.description,
+      program.goalNotes,
+      program.weeklyMinutesTarget,
+      program.targetMatchAverage,
+      program.targetHighRun,
+      program.isActive ? 1 : 0,
+      null,
+      program.createdAt,
+    ]
+  );
+
+  for (const s of program.skills) {
+    await db.execute(
+      `INSERT INTO program_skills (
+         program_id, skill_id, priority, target_mastery_pct, sort_order
+       ) VALUES ($1, $2, $3, $4, $5)`,
+      [program.id, s.skillId, s.priority, s.targetMasteryPct, s.sortOrder]
+    );
+  }
+
+  return program;
+}
+
+export async function updateTrainingProgram(
+  input: UpsertTrainingProgramInput & { id: string }
+): Promise<void> {
+  const db = await getDb();
+  const trimmedName = input.name.trim();
+  if (!trimmedName) {
+    throw new Error("Program name is required.");
+  }
+
+  const normalizedSkills = normalizeProgramAssignments(input.skills);
+
+  await db.execute(
+    `UPDATE training_programs
+     SET name = $1,
+         discipline = $2,
+         description = $3,
+         goal_notes = $4,
+         weekly_minutes_target = $5,
+         target_match_average = $6,
+         target_high_run = $7
+     WHERE id = $8`,
+    [
+      trimmedName,
+      input.discipline?.trim() || null,
+      (input.description ?? "").trim(),
+      (input.goalNotes ?? "").trim(),
+      input.weeklyMinutesTarget && input.weeklyMinutesTarget > 0
+        ? Math.round(input.weeklyMinutesTarget)
+        : null,
+      input.targetMatchAverage && input.targetMatchAverage > 0
+        ? Number(input.targetMatchAverage.toFixed(2))
+        : null,
+      input.targetHighRun && input.targetHighRun > 0
+        ? Math.round(input.targetHighRun)
+        : null,
+      input.id,
+    ]
+  );
+
+  await db.execute("DELETE FROM program_skills WHERE program_id = $1", [
+    input.id,
+  ]);
+  for (const s of normalizedSkills) {
+    await db.execute(
+      `INSERT INTO program_skills (
+         program_id, skill_id, priority, target_mastery_pct, sort_order
+       ) VALUES ($1, $2, $3, $4, $5)`,
+      [input.id, s.skillId, s.priority, s.targetMasteryPct, s.sortOrder]
+    );
+  }
+}
+
+export async function setActiveTrainingProgram(
+  programId: string | null
+): Promise<void> {
+  const db = await getDb();
+  await db.execute("UPDATE training_programs SET is_active = 0");
+  if (programId) {
+    await db.execute(
+      "UPDATE training_programs SET is_active = 1 WHERE id = $1 AND archived_at IS NULL",
+      [programId]
+    );
+  }
+}
+
+export async function setTrainingProgramArchived(
+  id: string,
+  archived: boolean
+): Promise<void> {
+  const db = await getDb();
+  if (archived) {
+    await db.execute(
+      "UPDATE training_programs SET archived_at = $1, is_active = 0 WHERE id = $2",
+      [Date.now(), id]
+    );
+  } else {
+    await db.execute(
+      "UPDATE training_programs SET archived_at = NULL WHERE id = $1",
+      [id]
+    );
+  }
+}
+
+export async function deleteTrainingProgram(id: string): Promise<void> {
+  const db = await getDb();
+  await db.execute("DELETE FROM training_programs WHERE id = $1", [id]);
+}
+
 export async function exportBundleData(options: {
   kind: ExportBundleKind;
   includeImages: boolean;
@@ -878,6 +1154,29 @@ export async function exportBundleData(options: {
     drills: drillsBySkill.get(row.id) ?? [],
   }));
 
+  const skillNameById = new Map(skillRows.map((s) => [s.id, s.name]));
+  const rawPrograms = await getTrainingPrograms();
+  const programs: ExportProgram[] = rawPrograms.map((p) => ({
+    id: p.id,
+    name: p.name,
+    discipline: p.discipline,
+    description: p.description,
+    goalNotes: p.goalNotes,
+    weeklyMinutesTarget: p.weeklyMinutesTarget,
+    targetMatchAverage: p.targetMatchAverage,
+    targetHighRun: p.targetHighRun,
+    isActive: p.isActive,
+    archivedAt: p.archivedAt,
+    createdAt: p.createdAt,
+    skills: p.skills.map((ps) => ({
+      skillId: ps.skillId,
+      skillName: skillNameById.get(ps.skillId),
+      priority: ps.priority,
+      targetMasteryPct: ps.targetMasteryPct,
+      sortOrder: ps.sortOrder,
+    })),
+  }));
+
   if (options.kind === "full_backup") {
     const [sessions, matches] = await Promise.all([
       getTrainingSessions(),
@@ -886,6 +1185,7 @@ export async function exportBundleData(options: {
     return buildExportBundle({
       kind: "full_backup",
       skills,
+      programs,
       sessions,
       matches,
     });
@@ -894,12 +1194,14 @@ export async function exportBundleData(options: {
   return buildExportBundle({
     kind: "syllabus",
     skills,
+    programs,
   });
 }
 
 export interface ImportExecutionResult {
   skillsUpserted: number;
   drillsUpserted: number;
+  programsUpserted: number;
   sessionsInserted: number;
   matchesInserted: number;
 }
@@ -912,6 +1214,8 @@ export async function importNormalizedBundle(
   const now = Date.now();
 
   if (mode === "replace") {
+    await db.execute("DELETE FROM program_skills");
+    await db.execute("DELETE FROM training_programs");
     await db.execute("DELETE FROM training_sessions");
     await db.execute("DELETE FROM drills");
     await db.execute("DELETE FROM skills");
@@ -1106,6 +1410,124 @@ export async function importNormalizedBundle(
     }
   }
 
+  // Upsert optional Training Programs
+  let programsUpserted = 0;
+  if (bundle.programs && bundle.programs.length > 0) {
+    const [currentSkillsAfterUpsert, existingPrograms] = await Promise.all([
+      getSkillsWithDrills(),
+      mode === "merge" ? getTrainingPrograms() : Promise.resolve([]),
+    ]);
+    const validSkillIds = new Set(currentSkillsAfterUpsert.map((s) => s.id));
+    const skillIdByLowerName = new Map(
+      currentSkillsAfterUpsert.map((s) => [s.name.trim().toLowerCase(), s.id])
+    );
+    const existingProgById = new Map(existingPrograms.map((p) => [p.id, p]));
+    const existingProgByName = new Map(
+      existingPrograms.map((p) => [p.name.trim().toLowerCase(), p])
+    );
+
+    const hasIncomingActive = bundle.programs.some(
+      (p) => p.isActive && p.archivedAt === null
+    );
+    if (hasIncomingActive) {
+      await db.execute("UPDATE training_programs SET is_active = 0");
+    }
+
+    for (const incomingProg of bundle.programs) {
+      const matchedProg =
+        mode === "merge"
+          ? (incomingProg.id
+              ? existingProgById.get(incomingProg.id)
+              : undefined) ??
+            existingProgByName.get(incomingProg.name.toLowerCase())
+          : undefined;
+      const targetProgId =
+        matchedProg?.id ?? incomingProg.id ?? generateId("prg");
+      const isActiveInt =
+        incomingProg.isActive && incomingProg.archivedAt === null ? 1 : 0;
+
+      if (matchedProg) {
+        await db.execute(
+          `UPDATE training_programs
+           SET name = $1,
+               discipline = $2,
+               description = $3,
+               goal_notes = $4,
+               weekly_minutes_target = $5,
+               target_match_average = $6,
+               target_high_run = $7,
+               is_active = $8,
+               archived_at = $9
+           WHERE id = $10`,
+          [
+            incomingProg.name,
+            incomingProg.discipline,
+            incomingProg.description,
+            incomingProg.goalNotes,
+            incomingProg.weeklyMinutesTarget,
+            incomingProg.targetMatchAverage,
+            incomingProg.targetHighRun,
+            isActiveInt,
+            incomingProg.archivedAt,
+            targetProgId,
+          ]
+        );
+        await db.execute("DELETE FROM program_skills WHERE program_id = $1", [
+          targetProgId,
+        ]);
+      } else {
+        await db.execute(
+          `INSERT INTO training_programs (
+             id, name, discipline, description, goal_notes,
+             weekly_minutes_target, target_match_average, target_high_run,
+             is_active, archived_at, created_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+          [
+            targetProgId,
+            incomingProg.name,
+            incomingProg.discipline,
+            incomingProg.description,
+            incomingProg.goalNotes,
+            incomingProg.weeklyMinutesTarget,
+            incomingProg.targetMatchAverage,
+            incomingProg.targetHighRun,
+            isActiveInt,
+            incomingProg.archivedAt,
+            incomingProg.createdAt ?? now,
+          ]
+        );
+      }
+
+      const assignedSkillIds = new Set<string>();
+      for (const ps of incomingProg.skills) {
+        const mappedById = ps.skillId
+          ? skillIdMap.get(ps.skillId) ?? ps.skillId
+          : undefined;
+        const resolvedSkillId =
+          mappedById && validSkillIds.has(mappedById)
+            ? mappedById
+            : ps.skillName
+              ? skillIdByLowerName.get(ps.skillName.toLowerCase())
+              : undefined;
+        if (!resolvedSkillId || assignedSkillIds.has(resolvedSkillId)) continue;
+        assignedSkillIds.add(resolvedSkillId);
+        await db.execute(
+          `INSERT INTO program_skills (
+             program_id, skill_id, priority, target_mastery_pct, sort_order
+           ) VALUES ($1, $2, $3, $4, $5)`,
+          [
+            targetProgId,
+            resolvedSkillId,
+            ps.priority,
+            ps.targetMasteryPct,
+            ps.sortOrder,
+          ]
+        );
+      }
+      programsUpserted += 1;
+    }
+  }
+
   let sessionsInserted = 0;
   for (const s of bundle.sessions) {
     const resolvedDrillId = drillIdMap.get(s.drillId) ?? s.drillId;
@@ -1117,12 +1539,13 @@ export async function importNormalizedBundle(
 
     const result = await db.execute(
       `INSERT OR IGNORE INTO training_sessions (
-         id, skill_id, drill_id, duration_seconds, score, attempts, error_causes, notes, timestamp
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+         id, skill_id, drill_id, session_group_id, duration_seconds, score, attempts, error_causes, notes, timestamp
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
       [
         s.id,
         resolvedSkillId,
         resolvedDrillId,
+        s.sessionGroupId ?? null,
         s.durationSeconds,
         s.score,
         s.attempts,
@@ -1162,6 +1585,7 @@ export async function importNormalizedBundle(
   return {
     skillsUpserted,
     drillsUpserted,
+    programsUpserted,
     sessionsInserted,
     matchesInserted,
   };

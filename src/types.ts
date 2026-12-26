@@ -56,12 +56,20 @@ export interface TrainingSession {
   id: string;
   skillId: string;
   drillId: string;
+  sessionGroupId?: string | null;
   durationSeconds: number;
   score: number;
   attempts: number | null;
   errorCauses: ErrorCause[];
   notes: string;
   timestamp: number;
+}
+
+export interface ActiveSkillSession {
+  groupId: string;
+  skillId: string;
+  startedAt: number;
+  completedLogs: TrainingSession[];
 }
 
 export interface MatchRecord {
@@ -123,6 +131,51 @@ export interface ExportSkill {
   drills: ExportDrill[];
 }
 
+export interface ProgramSkillAssignment {
+  skillId: string;
+  priority: number;
+  targetMasteryPct: number | null;
+  sortOrder: number;
+}
+
+export interface TrainingProgram {
+  id: string;
+  name: string;
+  discipline: string | null;
+  description: string;
+  goalNotes: string;
+  weeklyMinutesTarget: number | null;
+  targetMatchAverage: number | null;
+  targetHighRun: number | null;
+  isActive: boolean;
+  archivedAt: number | null;
+  createdAt: number;
+  skills: ProgramSkillAssignment[];
+}
+
+export interface ExportProgramSkill {
+  skillId?: string;
+  skillName?: string;
+  priority: number;
+  targetMasteryPct?: number | null;
+  sortOrder?: number;
+}
+
+export interface ExportProgram {
+  id?: string;
+  name: string;
+  discipline: string | null;
+  description: string;
+  goalNotes: string;
+  weeklyMinutesTarget: number | null;
+  targetMatchAverage: number | null;
+  targetHighRun: number | null;
+  isActive?: boolean;
+  archivedAt?: number | null;
+  createdAt?: number;
+  skills: ExportProgramSkill[];
+}
+
 export type ExportBundleKind = "syllabus" | "full_backup";
 
 export interface CaromExportBundle {
@@ -131,6 +184,7 @@ export interface CaromExportBundle {
   kind: ExportBundleKind;
   exportedAt: string;
   skills: ExportSkill[];
+  programs?: ExportProgram[];
   sessions?: TrainingSession[];
   matches?: MatchRecord[];
 }

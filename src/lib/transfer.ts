@@ -8,11 +8,14 @@ import {
   type EvaluationType,
   type ExportBundleKind,
   type ExportDrill,
+  type ExportProgram,
+  type ExportProgramSkill,
   type ExportSkill,
   type MatchOutcome,
   type MatchRecord,
   type MatchType,
   type Skill,
+  type TrainingProgram,
   type TrainingSession,
 } from "../types.ts";
 
@@ -86,9 +89,33 @@ export interface NormalizedImportSkill {
   drills: NormalizedImportDrill[];
 }
 
+export interface NormalizedImportProgramSkill {
+  skillId?: string;
+  skillName?: string;
+  priority: number;
+  targetMasteryPct: number | null;
+  sortOrder: number;
+}
+
+export interface NormalizedImportProgram {
+  id?: string;
+  name: string;
+  discipline: string | null;
+  description: string;
+  goalNotes: string;
+  weeklyMinutesTarget: number | null;
+  targetMatchAverage: number | null;
+  targetHighRun: number | null;
+  isActive: boolean;
+  archivedAt: number | null;
+  createdAt?: number;
+  skills: NormalizedImportProgramSkill[];
+}
+
 export interface NormalizedImportBundle {
   kind: ExportBundleKind;
   skills: NormalizedImportSkill[];
+  programs: NormalizedImportProgram[];
   sessions: TrainingSession[];
   matches: MatchRecord[];
 }
@@ -100,6 +127,8 @@ export interface ImportPreviewSummary {
   newDrills: number;
   updatedDrills: number;
   ignoredDrills: number;
+  newPrograms: number;
+  updatedPrograms: number;
   newSessions: number;
   skippedSessions: number;
   newMatches: number;
@@ -148,6 +177,7 @@ function asOptionalTimestamp(raw: unknown): number | null {
 export function buildExportBundle(params: {
   kind: ExportBundleKind;
   skills: ExportSkill[];
+  programs?: ExportProgram[];
   sessions?: TrainingSession[];
   matches?: MatchRecord[];
   exportedAt?: string;
@@ -159,6 +189,9 @@ export function buildExportBundle(params: {
     exportedAt: params.exportedAt ?? new Date().toISOString(),
     skills: params.skills,
   };
+  if (params.programs && params.programs.length > 0) {
+    bundle.programs = params.programs;
+  }
   if (params.kind === "full_backup") {
     bundle.sessions = params.sessions ?? [];
     bundle.matches = params.matches ?? [];
@@ -170,7 +203,8 @@ export function parseAndValidateImport(
   rawText: string,
   existingSkills: Skill[],
   existingSessions: TrainingSession[],
-  existingMatches: MatchRecord[]
+  existingMatches: MatchRecord[],
+  existingPrograms: TrainingProgram[] = []
 ): ImportParseResult {
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -371,6 +405,102 @@ export function parseAndValidateImport(
     });
   }
 
+  // Parse optional training programs
+  const normalizedPrograms: NormalizedImportProgram[] = [];
+  if (root.programs !== undefined) {
+    if (!Array.isArray(root.programs)) {
+      errors.push('"programs" must be an array when provided.');
+    } else {
+      for (let i = 0; i < root.programs.length; i++) {
+        const item = root.programs[i];
+        if (!item || typeof item !== "object" || Array.isArray(item)) {
+          errors.push(`programs[${i}] must be an object.`);
+          continue;
+        }
+        const o = item as Record<string, unknown>;
+        const name = typeof o.name === "string" ? o.name.trim() : "";
+        if (!name) {
+          errors.push(`programs[${i}] is missing a non-empty "name".`);
+          continue;
+        }
+        const discipline =
+          typeof o.discipline === "string" && o.discipline.trim().length > 0
+            ? o.discipline.trim()
+            : null;
+        const weeklyMinutesTarget =
+          typeof o.weeklyMinutesTarget === "number" &&
+          Number.isFinite(o.weeklyMinutesTarget) &&
+          o.weeklyMinutesTarget > 0
+            ? Math.round(o.weeklyMinutesTarget)
+            : null;
+        const targetMatchAverage =
+          typeof o.targetMatchAverage === "number" &&
+          Number.isFinite(o.targetMatchAverage) &&
+          o.targetMatchAverage > 0
+            ? Number(o.targetMatchAverage.toFixed(2))
+            : null;
+        const targetHighRun =
+          typeof o.targetHighRun === "number" &&
+          Number.isFinite(o.targetHighRun) &&
+          o.targetHighRun > 0
+            ? Math.round(o.targetHighRun)
+            : null;
+
+        const rawProgSkills = Array.isArray(o.skills) ? o.skills : [];
+        const progSkills: NormalizedImportProgramSkill[] = [];
+        for (let psIdx = 0; psIdx < rawProgSkills.length; psIdx++) {
+          const ps = rawProgSkills[psIdx];
+          if (!ps || typeof ps !== "object" || Array.isArray(ps)) continue;
+          const psObj = ps as Record<string, unknown>;
+          const skillId = asOptionalId(psObj.skillId);
+          const skillName =
+            typeof psObj.skillName === "string" && psObj.skillName.trim()
+              ? psObj.skillName.trim()
+              : undefined;
+          if (!skillId && !skillName) continue;
+          const priority =
+            typeof psObj.priority === "number" && Number.isFinite(psObj.priority)
+              ? Math.max(1, Math.round(psObj.priority))
+              : 10;
+          const targetMasteryPct =
+            typeof psObj.targetMasteryPct === "number" &&
+            Number.isFinite(psObj.targetMasteryPct) &&
+            psObj.targetMasteryPct > 0
+              ? Math.max(10, Math.min(100, Math.round(psObj.targetMasteryPct)))
+              : null;
+          const sortOrder =
+            typeof psObj.sortOrder === "number" && Number.isFinite(psObj.sortOrder)
+              ? Math.round(psObj.sortOrder)
+              : psIdx;
+          progSkills.push({
+            skillId,
+            skillName,
+            priority,
+            targetMasteryPct,
+            sortOrder,
+          });
+        }
+
+        normalizedPrograms.push({
+          id: asOptionalId(o.id),
+          name,
+          discipline,
+          description:
+            typeof o.description === "string" ? o.description.trim() : "",
+          goalNotes:
+            typeof o.goalNotes === "string" ? o.goalNotes.trim() : "",
+          weeklyMinutesTarget,
+          targetMatchAverage,
+          targetHighRun,
+          isActive: Boolean(o.isActive),
+          archivedAt: asOptionalTimestamp(o.archivedAt),
+          createdAt: asOptionalTimestamp(o.createdAt) ?? undefined,
+          skills: progSkills,
+        });
+      }
+    }
+  }
+
   // Parse optional sessions and matches (full_backup)
   const normalizedSessions: TrainingSession[] = [];
   if (root.sessions !== undefined) {
@@ -395,6 +525,7 @@ export function parseAndValidateImport(
           id,
           skillId,
           drillId,
+          sessionGroupId: asOptionalId(o.sessionGroupId) ?? null,
           durationSeconds:
             typeof o.durationSeconds === "number" &&
             Number.isFinite(o.durationSeconds)
@@ -527,6 +658,21 @@ export function parseAndValidateImport(
     }
   }
 
+  const existingProgramById = new Map(existingPrograms.map((p) => [p.id, p]));
+  const existingProgramByName = new Map(
+    existingPrograms.map((p) => [p.name.trim().toLowerCase(), p])
+  );
+
+  let newPrograms = 0;
+  let updatedPrograms = 0;
+  for (const incomingProg of normalizedPrograms) {
+    const matchedProg =
+      (incomingProg.id ? existingProgramById.get(incomingProg.id) : undefined) ??
+      existingProgramByName.get(incomingProg.name.toLowerCase());
+    if (matchedProg) updatedPrograms += 1;
+    else newPrograms += 1;
+  }
+
   let newSessions = 0;
   let skippedSessions = 0;
   for (const s of normalizedSessions) {
@@ -544,6 +690,7 @@ export function parseAndValidateImport(
   const bundle: NormalizedImportBundle = {
     kind,
     skills: normalizedSkills,
+    programs: normalizedPrograms,
     sessions: normalizedSessions,
     matches: normalizedMatches,
   };
@@ -560,6 +707,8 @@ export function parseAndValidateImport(
       newDrills,
       updatedDrills,
       ignoredDrills,
+      newPrograms,
+      updatedPrograms,
       newSessions,
       skippedSessions,
       newMatches,
@@ -580,4 +729,4 @@ export function serializeBundle(bundle: CaromExportBundle): string {
   return JSON.stringify(bundle, null, 2);
 }
 
-export type { ExportDrill, ExportSkill };
+export type { ExportDrill, ExportProgram, ExportProgramSkill, ExportSkill };

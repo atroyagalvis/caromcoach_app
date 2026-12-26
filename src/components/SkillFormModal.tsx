@@ -7,6 +7,7 @@ import {
   setSkillArchived,
   updateSkill,
 } from "../db/repository.ts";
+import { sanitizeUnsignedIntInput } from "../lib/matches.ts";
 
 interface SkillFormModalProps {
   skill: Skill | null;
@@ -27,7 +28,9 @@ export function SkillFormModal({
   const [name, setName] = useState(skill?.name ?? "");
   const [description, setDescription] = useState(skill?.description ?? "");
   const [icon, setIcon] = useState(skill?.icon ?? "🎯");
-  const [priority, setPriority] = useState(skill?.priority ?? 10);
+  const [priorityInput, setPriorityInput] = useState(
+    String(skill?.priority ?? 10)
+  );
   const [modalities, setModalities] = useState<string[]>(
     skill?.modalities ?? []
   );
@@ -48,6 +51,13 @@ export function SkillFormModal({
       setError("Skill name is required.");
       return;
     }
+    const parsedPriority = priorityInput.trim()
+      ? Number.parseInt(priorityInput.trim(), 10)
+      : 10;
+    const safePriority = Math.max(
+      1,
+      Math.min(100, Number.isFinite(parsedPriority) ? parsedPriority : 10)
+    );
     setSaving(true);
     setError(null);
     try {
@@ -57,7 +67,7 @@ export function SkillFormModal({
           name,
           description,
           icon,
-          priority: Number.isFinite(priority) ? priority : 10,
+          priority: safePriority,
           modalities,
         });
       } else {
@@ -65,7 +75,7 @@ export function SkillFormModal({
           name,
           description,
           icon,
-          priority: Number.isFinite(priority) ? priority : 10,
+          priority: safePriority,
           modalities,
         });
       }
@@ -195,11 +205,14 @@ export function SkillFormModal({
               Priority (higher = recommended more often)
             </label>
             <input
-              type="number"
-              min={1}
-              max={100}
-              value={priority}
-              onChange={(e) => setPriority(parseInt(e.target.value, 10) || 1)}
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              placeholder="10"
+              value={priorityInput}
+              onChange={(e) =>
+                setPriorityInput(sanitizeUnsignedIntInput(e.target.value))
+              }
               className="w-full border border-slate-200 rounded-xl p-3 text-sm focus:border-blue-500 outline-none"
             />
           </div>

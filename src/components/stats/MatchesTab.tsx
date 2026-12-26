@@ -11,6 +11,8 @@ interface MatchesTabProps {
   form: MatchFormAnalytics;
   contexts: MatchContextBreakdown;
   scoringProfile: ScoringProfileData;
+  targetMatchAverage?: number | null;
+  targetHighRun?: number | null;
 }
 
 type FormMetric = "average" | "successRate" | "highRun";
@@ -21,6 +23,8 @@ export function MatchesTab({
   form,
   contexts,
   scoringProfile,
+  targetMatchAverage = null,
+  targetHighRun = null,
 }: MatchesTabProps) {
   const [formMetric, setFormMetric] = useState<FormMetric>("average");
   const [contextDim, setContextDim] = useState<ContextDim>("matchType");
@@ -51,6 +55,41 @@ export function MatchesTab({
         : formMetric === "successRate"
           ? "Success %"
           : "High Run";
+
+    const objectiveGoal =
+      formMetric === "average"
+        ? targetMatchAverage
+        : formMetric === "highRun"
+          ? targetHighRun
+          : null;
+
+    const markLineData: Array<Record<string, unknown>> = [];
+    if (pbVal > 0) {
+      markLineData.push({
+        yAxis: pbVal,
+        lineStyle: { color: "#10B981", type: "dashed", width: 1.2 },
+        label: {
+          formatter: `PB ${pbVal}${formMetric === "successRate" ? "%" : ""}`,
+          position: "insideEndTop",
+          color: "#059669",
+          fontSize: 9,
+          fontWeight: 700,
+        },
+      });
+    }
+    if (objectiveGoal !== null && objectiveGoal > 0) {
+      markLineData.push({
+        yAxis: objectiveGoal,
+        lineStyle: { color: "#7C3AED", type: "dashed", width: 1.5 },
+        label: {
+          formatter: `Goal ${objectiveGoal}`,
+          position: "insideStartTop",
+          color: "#6D28D9",
+          fontSize: 9,
+          fontWeight: 700,
+        },
+      });
+    }
 
     return {
       animationDuration: 260,
@@ -135,19 +174,11 @@ export function MatchesTab({
           itemStyle: { color: "#3B82F6" },
           data: values,
           markLine:
-            pbVal > 0
+            markLineData.length > 0
               ? {
                   silent: true,
                   symbol: "none",
-                  lineStyle: { color: "#10B981", type: "dashed", width: 1.2 },
-                  label: {
-                    formatter: `PB ${pbVal}${formMetric === "successRate" ? "%" : ""}`,
-                    position: "insideEndTop",
-                    color: "#059669",
-                    fontSize: 9,
-                    fontWeight: 700,
-                  },
-                  data: [{ yAxis: pbVal }],
+                  data: markLineData,
                 }
               : undefined,
         },
@@ -162,7 +193,7 @@ export function MatchesTab({
         },
       ],
     };
-  }, [form, formMetric]);
+  }, [form, formMetric, targetMatchAverage, targetHighRun]);
 
   // Chart 10: Contextual Weakness Breakdown
   const activeBuckets = useMemo(() => {

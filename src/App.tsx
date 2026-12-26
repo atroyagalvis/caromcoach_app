@@ -1,14 +1,26 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
-import type { MatchRecord, Skill, TrainingSession } from "./types.ts";
+import type {
+  ActiveSkillSession,
+  MatchRecord,
+  Skill,
+  TrainingProgram,
+  TrainingSession,
+} from "./types.ts";
 import {
   deleteTrainingSession,
   getMatches,
   getSkillsWithDrills,
+  getTrainingPrograms,
   getTrainingSessions,
   initDatabase,
+  setActiveTrainingProgram,
 } from "./db/repository.ts";
 import { computeCatalogStats, drillHasModality } from "./lib/stats.ts";
 import { getOfflineRecommendations } from "./lib/recommendations.ts";
+import {
+  computeProgramObjectivesProgress,
+  projectSkillsForProgram,
+} from "./lib/programs.ts";
 import { Navbar, type AppView } from "./components/Navbar.tsx";
 import { Dashboard } from "./components/Dashboard.tsx";
 import { TrainingSessionView } from "./components/TrainingSessionView.tsx";
@@ -27,20 +39,52 @@ export default function App() {
   const [showTransferModal, setShowTransferModal] = useState(false);
 
   const [skills, setSkills] = useState<Skill[]>([]);
+  const [programs, setPrograms] = useState<TrainingProgram[]>([]);
   const [sessions, setSessions] = useState<TrainingSession[]>([]);
   const [matches, setMatches] = useState<MatchRecord[]>([]);
-  const [initialTraining, setInitialTraining] = useState<{
-    skillId: string;
-    drillId: string;
-  } | null>(null);
+  const [skillsSubTab, setSkillsSubTab] = useState<"skills" | "programs">(
+    "skills"
+  );
+  const [activeSkillSession, setActiveSkillSession] =
+    useState<ActiveSkillSession | null>(null);
+  const [initialDrillId, setInitialDrillId] = useState<string | null>(null);
+
+  const startSkillSession = useCallback(
+    (skillId: string): ActiveSkillSession => {
+      if (activeSkillSession && activeSkillSession.skillId === skillId) {
+        return activeSkillSession;
+      }
+      const next: ActiveSkillSession = {
+        groupId: `grp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        skillId,
+        startedAt: Date.now(),
+        completedLogs: [],
+      };
+      setActiveSkillSession(next);
+      return next;
+    },
+    [activeSkillSession]
+  );
+
+  const handleStartTraining = useCallback(
+    (skillId: string, drillId?: string) => {
+      startSkillSession(skillId);
+      setInitialDrillId(drillId ?? null);
+      setView("training");
+    },
+    [startSkillSession]
+  );
 
   const loadAll = useCallback(async () => {
-    const [loadedSkills, loadedSessions, loadedMatches] = await Promise.all([
-      getSkillsWithDrills(),
-      getTrainingSessions(),
-      getMatches(),
-    ]);
+    const [loadedSkills, loadedPrograms, loadedSessions, loadedMatches] =
+      await Promise.all([
+        getSkillsWithDrills(),
+        getTrainingPrograms(),
+        getTrainingSessions(),
+        getMatches(),
+      ]);
     setSkills(loadedSkills);
+    setPrograms(loadedPrograms);
     setSessions(loadedSessions);
     setMatches(loadedMatches);
   }, []);
@@ -71,12 +115,32 @@ export default function App() {
   }, [loadAll]);
 
   const refreshSkills = useCallback(async () => {
-    const [loadedSkills, loadedSessions] = await Promise.all([
+    const [loadedSkills, loadedPrograms, loadedSessions] = await Promise.all([
       getSkillsWithDrills(),
+      getTrainingPrograms(),
       getTrainingSessions(),
     ]);
     setSkills(loadedSkills);
+    setPrograms(loadedPrograms);
     setSessions(loadedSessions);
+  }, []);
+
+  const refreshPrograms = useCallback(async () => {
+    const loadedPrograms = await getTrainingPrograms();
+    setPrograms(loadedPrograms);
+  }, []);
+
+  const handleSelectProgram = useCallback(
+    async (programId: string | null) => {
+      await setActiveTrainingProgram(programId);
+      await refreshPrograms();
+    },
+    [refreshPrograms]
+  );
+
+  const handleManagePrograms = useCallback(() => {
+    setSkillsSubTab("programs");
+    setView("skills");
   }, []);
 
   const refreshSessions = useCallback(async () => {
@@ -97,6 +161,16 @@ export default function App() {
     [refreshSessions]
   );
 
+  const activeProgram = useMemo(
+    () => programs.find((p) => p.isActive && p.archivedAt === null) ?? null,
+    [programs]
+  );
+
+  const programSkills = useMemo(
+    () => projectSkillsForProgram(skills, activeProgram),
+    [skills, activeProgram]
+  );
+
   const catalogStats = useMemo(
     () => computeCatalogStats(skills, sessions),
     [skills, sessions]
@@ -104,7 +178,7 @@ export default function App() {
 
   const totalEligibleDrills = useMemo(() => {
     let total = 0;
-    for (const s of skills) {
+    for (const s of programSkills) {
       if (s.archivedAt !== null) continue;
       for (const d of s.drills) {
         if (d.archivedAt === null && drillHasModality(d)) {
@@ -113,11 +187,28 @@ export default function App() {
       }
     }
     return total;
-  }, [skills]);
+  }, [programSkills]);
 
   const recommendations = useMemo(
-    () => getOfflineRecommendations(skills, sessions, { count: 3 }),
-    [skills, sessions]
+    () =>
+      getOfflineRecommendations(programSkills, sessions, {
+        count: 3,
+        modality: activeProgram?.discipline ?? null,
+      }),
+    [programSkills, sessions, activeProgram]
+  );
+
+  const programObjectives = useMemo(
+    () =>
+      activeProgram
+        ? computeProgramObjectivesProgress(
+            activeProgram,
+            skills,
+            sessions,
+            matches
+          )
+        : null,
+    [activeProgram, skills, sessions, matches]
   );
 
   if (status === "loading") {
@@ -160,13 +251,21 @@ export default function App() {
             catalogStats={catalogStats}
             recommendations={recommendations}
             totalDrills={totalEligibleDrills}
-            onStartTraining={(skillId, drillId) => {
-              setInitialTraining({ skillId, drillId });
-              setView("training");
-            }}
+            activeSkillSession={activeSkillSession}
+            skills={skills}
+            programs={programs}
+            activeProgram={activeProgram}
+            programObjectives={programObjectives}
+            onSelectProgram={handleSelectProgram}
+            onManagePrograms={handleManagePrograms}
+            onResumeSkillSession={() => setView("training")}
+            onStartTraining={handleStartTraining}
             onDeleteSession={handleDeleteSession}
             onOpenTransfer={() => setShowTransferModal(true)}
-            onGoToSkills={() => setView("skills")}
+            onGoToSkills={() => {
+              setSkillsSubTab("skills");
+              setView("skills");
+            }}
           />
         )}
         {view === "training" && (
@@ -174,15 +273,37 @@ export default function App() {
             skills={skills}
             sessions={sessions}
             catalogStats={catalogStats}
-            initialSkillId={initialTraining?.skillId}
-            initialDrillId={initialTraining?.drillId}
-            onComplete={async () => {
-              setInitialTraining(null);
+            programs={programs}
+            activeProgram={activeProgram}
+            onSelectProgram={handleSelectProgram}
+            onManagePrograms={handleManagePrograms}
+            activeSkillSession={activeSkillSession}
+            initialDrillId={initialDrillId}
+            onStartSkillSession={startSkillSession}
+            onDrillSaved={async (saved) => {
+              setInitialDrillId(null);
+              setActiveSkillSession((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      completedLogs: [...prev.completedLogs, saved],
+                    }
+                  : prev
+              );
               await refreshSessions();
+            }}
+            onEndSkillSession={() => {
+              setActiveSkillSession(null);
+              setInitialDrillId(null);
               setView("dashboard");
             }}
+            onCancelSkillSession={() => {
+              setActiveSkillSession(null);
+              setInitialDrillId(null);
+            }}
             onGoToSkills={() => {
-              setInitialTraining(null);
+              setInitialDrillId(null);
+              setSkillsSubTab("skills");
               setView("skills");
             }}
           />
@@ -190,13 +311,22 @@ export default function App() {
         {view === "skills" && (
           <SkillListView
             skills={skills}
+            programs={programs}
+            activeProgramId={activeProgram?.id ?? null}
+            initialSubTab={skillsSubTab}
             catalogStats={catalogStats}
             onSkillsUpdated={refreshSkills}
+            onProgramsUpdated={refreshPrograms}
+            onSelectProgram={handleSelectProgram}
             onOpenTransfer={() => setShowTransferModal(true)}
           />
         )}
         {view === "matches" && (
-          <MatchesView matches={matches} onMatchesChanged={refreshMatches} />
+          <MatchesView
+            matches={matches}
+            defaultModality={activeProgram?.discipline ?? null}
+            onMatchesChanged={refreshMatches}
+          />
         )}
         {view === "stats" && (
           <Suspense
@@ -208,12 +338,13 @@ export default function App() {
           >
             <StatsView
               skills={skills}
+              programs={programs}
+              activeProgram={activeProgram}
+              onSelectProgram={handleSelectProgram}
+              onManagePrograms={handleManagePrograms}
               matches={matches}
               sessions={sessions}
-              onStartTraining={(skillId, drillId) => {
-                setInitialTraining({ skillId, drillId });
-                setView("training");
-              }}
+              onStartTraining={handleStartTraining}
             />
           </Suspense>
         )}
@@ -222,6 +353,7 @@ export default function App() {
       {showTransferModal && (
         <DataTransferModal
           skills={skills}
+          programs={programs}
           sessions={sessions}
           matches={matches}
           onClose={() => setShowTransferModal(false)}
@@ -233,7 +365,9 @@ export default function App() {
         active={view}
         onChange={(next) => {
           setView(next);
-          setInitialTraining(null);
+          if (next !== "training") {
+            setInitialDrillId(null);
+          }
         }}
       />
     </div>

@@ -249,3 +249,61 @@ test("modality helpers strictly require non-empty drill modalities", () => {
     false
   );
 });
+
+test("round-trips optional training programs in syllabus & backup bundles", () => {
+  const bundle = buildExportBundle({
+    kind: "syllabus",
+    skills: [
+      {
+        id: "skl_1",
+        name: "Rappel long",
+        description: "",
+        icon: "🎱",
+        priority: 20,
+        modalities: ["Libre"],
+        drills: [
+          {
+            id: "drl_1",
+            name: "Corner Return",
+            description: "",
+            difficulty: "Intermediate",
+            evaluationType: "success_rate",
+            targetValue: 7,
+            attemptsPerSet: 10,
+            modalities: ["Libre"],
+          },
+        ],
+      },
+    ],
+    programs: [
+      {
+        id: "prg_1",
+        name: "Libre — Saison",
+        discipline: "Libre",
+        description: "Focus on gathers",
+        goalNotes: "Hit 2.5 average",
+        weeklyMinutesTarget: 180,
+        targetMatchAverage: 2.5,
+        targetHighRun: 25,
+        isActive: true,
+        skills: [
+          {
+            skillId: "skl_1",
+            skillName: "Rappel long",
+            priority: 25,
+            targetMasteryPct: 80,
+            sortOrder: 0,
+          },
+        ],
+      },
+    ],
+  });
+
+  const parsed = parseAndValidateImport(serializeBundle(bundle), [], [], []);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.bundle?.programs.length, 1);
+  assert.equal(parsed.bundle?.programs[0].name, "Libre — Saison");
+  assert.equal(parsed.bundle?.programs[0].targetMatchAverage, 2.5);
+  assert.equal(parsed.bundle?.programs[0].skills[0].priority, 25);
+  assert.equal(parsed.preview?.newPrograms, 1);
+});

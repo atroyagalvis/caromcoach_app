@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getOfflineRecommendations } from "./recommendations.ts";
+import {
+  getNextDrillForSkill,
+  getOfflineRecommendations,
+} from "./recommendations.ts";
 import type { DrillSummary, Skill, TrainingSession } from "../types.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -226,4 +229,60 @@ test("excludes archived skills, archived drills, and drills missing mandatory mo
     threeBandesRecs.map((r) => r.drillId),
     ["d_valid_3b"]
   );
+});
+
+test("getNextDrillForSkill stays strictly inside the current skill and rotates unpracticed drills", () => {
+  const skills = [
+    makeSkill("s1", "Rappel long", 20, [
+      makeDrill("d1", "s1"),
+      makeDrill("d2", "s1"),
+      makeDrill("d3", "s1"),
+    ]),
+    makeSkill("s2", "Série", 30, [makeDrill("d_other", "s2")]),
+  ];
+  const history = [
+    makeSession("h1", "s1", "d1", 5, 10, 0.01),
+    makeSession("h2", "s1", "d2", 4, 10, 0.005),
+  ];
+
+  const recs = getNextDrillForSkill(skills, history, "s1", {
+    now: NOW,
+    sessionDrillIds: ["d1", "d2"],
+  });
+
+  assert.equal(recs.length, 3);
+  assert.ok(recs.every((r) => r.skillId === "s1"));
+  assert.equal(recs[0].drillId, "d3");
+});
+
+test("getNextDrillForSkill proposes immediate retry on 0 score even when other drills exist", () => {
+  const skills = [
+    makeSkill("s1", "Rappel long", 20, [
+      makeDrill("d1", "s1"),
+      makeDrill("d2", "s1"),
+    ]),
+  ];
+  const history = [makeSession("h1", "s1", "d1", 0, 10, 0.001)];
+
+  const recs = getNextDrillForSkill(skills, history, "s1", {
+    now: NOW,
+    sessionDrillIds: ["d1"],
+  });
+
+  assert.equal(recs[0].drillId, "d1");
+  assert.equal(recs[0].tag, "retry");
+});
+
+test("getNextDrillForSkill gracefully falls back when skill has only one drill", () => {
+  const skills = [makeSkill("s1", "Solo Skill", 20, [makeDrill("d1", "s1")])];
+  const history = [makeSession("h1", "s1", "d1", 6, 10, 0.002)];
+
+  const recs = getNextDrillForSkill(skills, history, "s1", {
+    now: NOW,
+    sessionDrillIds: ["d1"],
+  });
+
+  assert.equal(recs.length, 1);
+  assert.equal(recs[0].drillId, "d1");
+  assert.match(recs[0].reason, /Only active drill/);
 });

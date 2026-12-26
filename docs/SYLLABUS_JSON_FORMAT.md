@@ -51,6 +51,7 @@ When authoring by hand (or generating with an AI), you can omit `id`, `descripti
 | `kind` | `"syllabus"` \| `"full_backup"` | Recommended | `"syllabus"` | Use `"syllabus"` when authoring skills & drills. |
 | `exportedAt` | `string` (ISO-8601) | No | — | Informational timestamp; ignored on import. |
 | `skills` | `Skill[]` | **Yes** | — | Array of skill objects. |
+| `programs` | `Program[]` | No | `[]` | Optional array of discipline-specific Training Programs grouping skills, per-program priorities, and objectives. |
 
 ---
 

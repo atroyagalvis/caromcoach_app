@@ -43,6 +43,42 @@ function devMockSqlitePlugin(): Plugin {
         const sqlite = await import("node:sqlite");
         const instance = new sqlite.DatabaseSync(dbPath);
         instance.exec("PRAGMA foreign_keys = ON;");
+        // Ensure v4/v5 tables & columns exist even on an older dev-mock DB
+        const sessionCols = instance
+          .prepare("PRAGMA table_info(training_sessions)")
+          .all() as Array<{ name?: string }>;
+        if (!sessionCols.some((c) => c.name === "session_group_id")) {
+          instance.exec(
+            "ALTER TABLE training_sessions ADD COLUMN session_group_id TEXT; CREATE INDEX IF NOT EXISTS idx_sessions_group_id ON training_sessions(session_group_id);"
+          );
+        }
+        instance.exec(`
+          CREATE TABLE IF NOT EXISTS training_programs (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            discipline TEXT,
+            description TEXT DEFAULT '',
+            goal_notes TEXT DEFAULT '',
+            weekly_minutes_target INTEGER,
+            target_match_average REAL,
+            target_high_run INTEGER,
+            is_active INTEGER NOT NULL DEFAULT 0,
+            archived_at INTEGER,
+            created_at INTEGER NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS program_skills (
+            program_id TEXT NOT NULL,
+            skill_id TEXT NOT NULL,
+            priority INTEGER NOT NULL DEFAULT 10,
+            target_mastery_pct INTEGER,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (program_id, skill_id),
+            FOREIGN KEY (program_id) REFERENCES training_programs(id) ON DELETE CASCADE,
+            FOREIGN KEY (skill_id) REFERENCES skills(id) ON DELETE CASCADE
+          );
+          CREATE INDEX IF NOT EXISTS idx_programs_archived ON training_programs(archived_at);
+          CREATE INDEX IF NOT EXISTS idx_program_skills_skill ON program_skills(skill_id);
+        `);
         db = instance as unknown as typeof db;
         return db!;
       }

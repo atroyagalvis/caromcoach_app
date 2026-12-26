@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  CheckCircle2,
   ChevronRight,
   Clock,
   FileJson,
@@ -10,17 +11,30 @@ import {
   Trophy,
 } from "lucide-react";
 import type {
+  ActiveSkillSession,
   DrillRecommendation,
   RecommendationTag,
+  Skill,
+  TrainingProgram,
   TrainingSession,
 } from "../types.ts";
 import type { CatalogStats } from "../lib/stats.ts";
+import type { ProgramObjectivesProgress } from "../lib/programs.ts";
+import { ProgramSwitcher } from "./ProgramSwitcher.tsx";
 
 interface DashboardProps {
   history: TrainingSession[];
   catalogStats: CatalogStats;
   recommendations: DrillRecommendation[];
   totalDrills: number;
+  activeSkillSession?: ActiveSkillSession | null;
+  skills?: Skill[];
+  programs?: TrainingProgram[];
+  activeProgram?: TrainingProgram | null;
+  programObjectives?: ProgramObjectivesProgress | null;
+  onSelectProgram?: (programId: string | null) => Promise<void> | void;
+  onManagePrograms?: () => void;
+  onResumeSkillSession?: () => void;
   onStartTraining: (skillId: string, drillId: string) => void;
   onDeleteSession: (sessionId: string) => Promise<void> | void;
   onOpenTransfer: () => void;
@@ -51,6 +65,14 @@ export function Dashboard({
   catalogStats,
   recommendations,
   totalDrills,
+  activeSkillSession,
+  skills = [],
+  programs = [],
+  activeProgram = null,
+  programObjectives = null,
+  onSelectProgram,
+  onManagePrograms,
+  onResumeSkillSession,
   onStartTraining,
   onDeleteSession,
   onOpenTransfer,
@@ -58,6 +80,10 @@ export function Dashboard({
 }: DashboardProps) {
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const activeSessionSkill = activeSkillSession
+    ? skills.find((s) => s.id === activeSkillSession.skillId) ?? null
+    : null;
 
   const hours = Math.floor(catalogStats.totalPracticeSeconds / 3600);
   const minutes = Math.floor((catalogStats.totalPracticeSeconds % 3600) / 60);
@@ -91,6 +117,144 @@ export function Dashboard({
           <FileJson className="w-4 h-4" />
         </button>
       </header>
+
+      {onSelectProgram && (
+        <ProgramSwitcher
+          programs={programs}
+          activeProgramId={activeProgram?.id ?? null}
+          onSelectProgram={onSelectProgram}
+          onManagePrograms={onManagePrograms}
+        />
+      )}
+
+      {activeProgram && programObjectives && (
+        <section className="bg-white border border-slate-200 rounded-3xl p-4 space-y-3 shadow-xs">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-blue-600">
+                Program Objectives
+              </div>
+              <h3 className="font-bold text-sm text-slate-900 truncate">
+                {activeProgram.name}
+              </h3>
+            </div>
+            {activeProgram.discipline && (
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-900 text-white flex-shrink-0">
+                {activeProgram.discipline}
+              </span>
+            )}
+          </div>
+
+          {programObjectives.weeklyTargetMinutes !== null && (
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] font-semibold">
+                <span className="text-slate-500">Weekly Practice (7d)</span>
+                <span className="text-slate-900 font-bold">
+                  {programObjectives.weeklyPracticeMinutes} /{" "}
+                  {programObjectives.weeklyTargetMinutes} min (
+                  {programObjectives.weeklyProgressPct ?? 0}%)
+                </span>
+              </div>
+              <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${
+                    (programObjectives.weeklyProgressPct ?? 0) >= 100
+                      ? "bg-emerald-500"
+                      : "bg-blue-600"
+                  }`}
+                  style={{
+                    width: `${Math.min(100, programObjectives.weeklyProgressPct ?? 0)}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-3 gap-2">
+            <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-100">
+              <div className="text-[9px] font-bold uppercase text-slate-400">
+                Skills Goal
+              </div>
+              <div className="text-sm font-bold text-slate-900 mt-0.5">
+                {programObjectives.skillsOnTarget} /{" "}
+                {programObjectives.skillsTotal}
+              </div>
+              <div className="text-[10px] text-slate-500">on target</div>
+            </div>
+
+            {programObjectives.targetMatchAverage !== null && (
+              <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-100">
+                <div className="text-[9px] font-bold uppercase text-slate-400">
+                  Match Avg
+                </div>
+                <div className="flex items-center gap-1 text-sm font-bold text-slate-900 mt-0.5">
+                  <span>
+                    {programObjectives.recentMatchAverage !== null
+                      ? programObjectives.recentMatchAverage.toFixed(2)
+                      : "—"}
+                  </span>
+                  {programObjectives.matchAverageOnTarget && (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                  )}
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  goal {programObjectives.targetMatchAverage}
+                </div>
+              </div>
+            )}
+
+            {programObjectives.targetHighRun !== null && (
+              <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-100">
+                <div className="text-[9px] font-bold uppercase text-slate-400">
+                  High Run
+                </div>
+                <div className="flex items-center gap-1 text-sm font-bold text-slate-900 mt-0.5">
+                  <span>{programObjectives.bestHighRun ?? "—"}</span>
+                  {programObjectives.highRunOnTarget && (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                  )}
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  goal {programObjectives.targetHighRun}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {activeProgram.goalNotes && (
+            <div className="text-xs text-slate-600 bg-slate-50 border border-slate-100 rounded-xl px-3 py-2 italic">
+              "{activeProgram.goalNotes}"
+            </div>
+          )}
+        </section>
+      )}
+
+      {activeSkillSession && activeSessionSkill && onResumeSkillSession && (
+        <button
+          type="button"
+          onClick={onResumeSkillSession}
+          className="w-full text-left bg-blue-600 hover:bg-blue-700 text-white rounded-2xl p-4 flex items-center justify-between gap-3 shadow-md shadow-blue-600/20 active:scale-[0.99] transition"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="text-2xl">{activeSessionSkill.icon}</span>
+            <div className="min-w-0">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-blue-200">
+                Active Skill Session
+              </div>
+              <div className="font-bold text-sm truncate">
+                {activeSessionSkill.name} ·{" "}
+                {activeSkillSession.completedLogs.length}{" "}
+                {activeSkillSession.completedLogs.length === 1
+                  ? "drill"
+                  : "drills"}
+              </div>
+            </div>
+          </div>
+          <span className="text-xs font-bold bg-white/15 px-3 py-1.5 rounded-xl flex-shrink-0">
+            Resume
+          </span>
+        </button>
+      )}
 
       <div className="grid grid-cols-2 gap-4">
         <div className="bg-slate-900 rounded-3xl p-5 text-white">

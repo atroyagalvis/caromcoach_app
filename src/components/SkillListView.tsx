@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -17,6 +17,7 @@ import {
   GAME_MODALITIES,
   type DrillSummary,
   type Skill,
+  type TrainingProgram,
 } from "../types.ts";
 import {
   getDrillInstructionImage,
@@ -25,20 +26,36 @@ import {
 import { drillHasModality, drillMatchesModality, type CatalogStats } from "../lib/stats.ts";
 import { SkillFormModal } from "./SkillFormModal.tsx";
 import { DrillFormModal } from "./DrillFormModal.tsx";
+import { ProgramsPanel } from "./ProgramsPanel.tsx";
 
 interface SkillListViewProps {
   skills: Skill[];
+  programs: TrainingProgram[];
+  activeProgramId: string | null;
+  initialSubTab?: "skills" | "programs";
   catalogStats: CatalogStats;
   onSkillsUpdated: () => Promise<void> | void;
+  onProgramsUpdated: () => Promise<void> | void;
+  onSelectProgram: (programId: string | null) => Promise<void> | void;
   onOpenTransfer: () => void;
 }
 
 export function SkillListView({
   skills,
+  programs,
+  activeProgramId,
+  initialSubTab = "skills",
   catalogStats,
   onSkillsUpdated,
+  onProgramsUpdated,
+  onSelectProgram,
   onOpenTransfer,
 }: SkillListViewProps) {
+  const [subTab, setSubTab] = useState<"skills" | "programs">(initialSubTab);
+
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
   const [selectedModality, setSelectedModality] = useState<string>("ALL");
   const [showArchived, setShowArchived] = useState(false);
   const [reordering, setReordering] = useState(false);
@@ -191,11 +208,15 @@ export function SkillListView({
 
   return (
     <div className="flex-1 p-6 pb-28 overflow-y-auto animate-fade-in">
-      <div className="flex justify-between items-start gap-3 mb-5">
+      <div className="flex justify-between items-start gap-3 mb-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Skills Library</h1>
+          <h1 className="text-2xl font-bold text-slate-900">
+            {subTab === "programs" ? "Training Programs" : "Skills Library"}
+          </h1>
           <p className="text-sm text-slate-500">
-            Define skills, drills, modalities &amp; backups.
+            {subTab === "programs"
+              ? "Curate discipline skill sets, priorities & objectives."
+              : "Define skills, drills, modalities & backups."}
           </p>
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
@@ -208,17 +229,55 @@ export function SkillListView({
           >
             <FileJson className="w-4 h-4" />
           </button>
-          <button
-            type="button"
-            onClick={() => setSkillModalState({ mode: "create" })}
-            className="flex items-center gap-1.5 px-3.5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition"
-          >
-            <Plus className="w-4 h-4" />
-            Skill
-          </button>
+          {subTab === "skills" && (
+            <button
+              type="button"
+              onClick={() => setSkillModalState({ mode: "create" })}
+              className="flex items-center gap-1.5 px-3.5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition"
+            >
+              <Plus className="w-4 h-4" />
+              Skill
+            </button>
+          )}
         </div>
       </div>
 
+      {/* Segmented Switcher: Programs | Skills Library */}
+      <div className="grid grid-cols-2 gap-1 bg-slate-200/75 p-1 rounded-xl mb-5">
+        <button
+          type="button"
+          onClick={() => setSubTab("programs")}
+          className={`py-2 rounded-lg text-xs font-bold transition-colors ${
+            subTab === "programs"
+              ? "bg-white text-slate-900 shadow-sm"
+              : "text-slate-500 hover:text-slate-700"
+          }`}
+        >
+          Programs ({programs.filter((p) => p.archivedAt === null).length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab("skills")}
+          className={`py-2 rounded-lg text-xs font-bold transition-colors ${
+            subTab === "skills"
+              ? "bg-white text-slate-900 shadow-sm"
+              : "text-slate-500 hover:text-slate-700"
+          }`}
+        >
+          Skills Library ({activeSkillsOrdered.length})
+        </button>
+      </div>
+
+      {subTab === "programs" ? (
+        <ProgramsPanel
+          programs={programs}
+          skills={skills}
+          activeProgramId={activeProgramId}
+          onSelectProgram={onSelectProgram}
+          onProgramsUpdated={onProgramsUpdated}
+        />
+      ) : (
+        <>
       {skills.length > 0 && (
         <div className="space-y-3 mb-5">
           <div className="flex gap-1.5 overflow-x-auto pb-1 hide-scrollbar">
@@ -699,6 +758,8 @@ export function SkillListView({
             );
           })}
         </div>
+      )}
+        </>
       )}
     </div>
   );

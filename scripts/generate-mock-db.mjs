@@ -79,6 +79,7 @@ function main() {
       id TEXT PRIMARY KEY,
       skill_id TEXT NOT NULL,
       drill_id TEXT NOT NULL,
+      session_group_id TEXT,
       duration_seconds INTEGER NOT NULL,
       score INTEGER NOT NULL,
       attempts INTEGER,
@@ -104,12 +105,40 @@ function main() {
       timestamp INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS training_programs (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      discipline TEXT,
+      description TEXT DEFAULT '',
+      goal_notes TEXT DEFAULT '',
+      weekly_minutes_target INTEGER,
+      target_match_average REAL,
+      target_high_run INTEGER,
+      is_active INTEGER NOT NULL DEFAULT 0,
+      archived_at INTEGER,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS program_skills (
+      program_id TEXT NOT NULL,
+      skill_id TEXT NOT NULL,
+      priority INTEGER NOT NULL DEFAULT 10,
+      target_mastery_pct INTEGER,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (program_id, skill_id),
+      FOREIGN KEY (program_id) REFERENCES training_programs(id) ON DELETE CASCADE,
+      FOREIGN KEY (skill_id) REFERENCES skills(id) ON DELETE CASCADE
+    );
+
     CREATE INDEX IF NOT EXISTS idx_drills_skill_id ON drills(skill_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_drill_ts ON training_sessions(drill_id, timestamp DESC);
     CREATE INDEX IF NOT EXISTS idx_sessions_ts ON training_sessions(timestamp DESC);
+    CREATE INDEX IF NOT EXISTS idx_sessions_group_id ON training_sessions(session_group_id);
     CREATE INDEX IF NOT EXISTS idx_matches_modality_ts ON matches(game_modality, timestamp ASC);
     CREATE INDEX IF NOT EXISTS idx_skills_archived ON skills(archived_at);
     CREATE INDEX IF NOT EXISTS idx_drills_archived ON drills(archived_at);
+    CREATE INDEX IF NOT EXISTS idx_programs_archived ON training_programs(archived_at);
+    CREATE INDEX IF NOT EXISTS idx_program_skills_skill ON program_skills(skill_id);
   `);
 
   const now = Date.now();
@@ -893,11 +922,72 @@ function main() {
   insertMatchGroup("Cadre 42/2", cadreMatches);
   insertMatchGroup("1 bande", oneBandeMatches);
 
+  // --- TRAINING PROGRAMS (2 realistic discipline-focused programs) ---
+  const insertProgram = db.prepare(`
+    INSERT INTO training_programs (
+      id, name, discipline, description, goal_notes,
+      weekly_minutes_target, target_match_average, target_high_run,
+      is_active, archived_at, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+  `);
+  const insertProgramSkill = db.prepare(`
+    INSERT INTO program_skills (
+      program_id, skill_id, priority, target_mastery_pct, sort_order
+    ) VALUES (?, ?, ?, ?, ?)
+  `);
+
+  insertProgram.run(
+    "prg_libre_saison",
+    "Libre — Progression Saison",
+    "Libre",
+    "Full free-game syllabus targeting consistent américaine captures and length gathers.",
+    "Hold 2.50 average on 2.8m club tables and break 25+ high run in competition.",
+    180,
+    2.5,
+    25,
+    1,
+    createdAt
+  );
+  const libreProgramSkills = [
+    ["skl_lunettes", 25, 85, 0],
+    ["skl_rappel_long", 25, 80, 1],
+    ["skl_americaine", 22, 85, 2],
+    ["skl_serie", 20, 80, 3],
+    ["skl_rappel_large", 16, 80, 4],
+    ["skl_geste", 15, 80, 5],
+    ["skl_mental", 12, 85, 6],
+  ];
+  for (const [skillId, prio, mastery, order] of libreProgramSkills) {
+    insertProgramSkill.run("prg_libre_saison", skillId, prio, mastery, order);
+  }
+
+  insertProgram.run(
+    "prg_3bandes_bases",
+    "3 Bandes — Fondamentaux",
+    "3 bandes",
+    "Core stroke straightness, open-table solutions, and mental routine for 3-cushion.",
+    "Build clean cue delivery and reach 0.50 average in club 3-cushion matches.",
+    120,
+    0.5,
+    5,
+    0,
+    createdAt
+  );
+  const threeCushionProgramSkills = [
+    ["skl_geste", 28, 85, 0],
+    ["skl_attente", 24, 80, 1],
+    ["skl_mental", 20, 85, 2],
+    ["skl_serie", 14, 75, 3],
+  ];
+  for (const [skillId, prio, mastery, order] of threeCushionProgramSkills) {
+    insertProgramSkill.run("prg_3bandes_bases", skillId, prio, mastery, order);
+  }
+
   db.close();
 
   console.log(`Created one-time dev SQLite mock DB at: ${DB_PATH}`);
   console.log(
-    `Seeded: ${skills.length} skills, ${drills.length} drills, ${sesCounter - 1} training sessions, ${matCounter - 1} matches.`
+    `Seeded: ${skills.length} skills, ${drills.length} drills, 2 programs, ${sesCounter - 1} training sessions, ${matCounter - 1} matches.`
   );
 }
 

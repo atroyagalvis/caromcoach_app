@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   GAME_MODALITIES,
   type MatchRecord,
   type Skill,
+  type TrainingProgram,
   type TrainingSession,
 } from "../types.ts";
 import {
@@ -26,9 +27,15 @@ import {
 import { OverviewTab } from "./stats/OverviewTab.tsx";
 import { SkillsDrillsTab } from "./stats/SkillsDrillsTab.tsx";
 import { MatchesTab } from "./stats/MatchesTab.tsx";
+import { projectSkillsForProgram } from "../lib/programs.ts";
+import { ProgramSwitcher } from "./ProgramSwitcher.tsx";
 
 interface StatsViewProps {
   skills: Skill[];
+  programs?: TrainingProgram[];
+  activeProgram?: TrainingProgram | null;
+  onSelectProgram?: (programId: string | null) => Promise<void> | void;
+  onManagePrograms?: () => void;
   matches: MatchRecord[];
   sessions: TrainingSession[];
   onStartTraining?: (skillId: string, drillId: string) => void;
@@ -45,15 +52,30 @@ const TIMEFRAMES: Array<{ key: TimeframeKey; label: string }> = [
 
 export function StatsView({
   skills,
+  programs = [],
+  activeProgram = null,
+  onSelectProgram,
+  onManagePrograms,
   matches,
   sessions,
   onStartTraining,
 }: StatsViewProps) {
   const [tab, setTab] = useState<AnalyticsTab>("overview");
   const [timeframe, setTimeframe] = useState<TimeframeKey>("90d");
-  const [modality, setModality] = useState<string>("ALL");
+  const [modality, setModality] = useState<string>(
+    activeProgram?.discipline ?? "ALL"
+  );
   const [focusedDrillId, setFocusedDrillId] = useState<string | null>(null);
   const [focusedSkillId, setFocusedSkillId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setModality(activeProgram?.discipline ?? "ALL");
+  }, [activeProgram?.id, activeProgram?.discipline]);
+
+  const scopedSkills = useMemo(
+    () => projectSkillsForProgram(skills, activeProgram),
+    [skills, activeProgram]
+  );
 
   const modalityOptions = useMemo(() => {
     const set = new Set<string>(GAME_MODALITIES);
@@ -68,16 +90,35 @@ export function StatsView({
     return ["ALL", ...Array.from(set)];
   }, [skills, matches]);
 
-  const drillLookup = useMemo(() => buildDrillLookup(skills), [skills]);
+  const drillLookup = useMemo(
+    () => buildDrillLookup(scopedSkills),
+    [scopedSkills]
+  );
+
+  const scopedSkillIds = useMemo(
+    () => new Set(scopedSkills.map((s) => s.id)),
+    [scopedSkills]
+  );
+
+  const scopedSessions = useMemo(
+    () =>
+      activeProgram
+        ? sessions.filter(
+            (s) => scopedSkillIds.has(s.skillId) && drillLookup.has(s.drillId)
+          )
+        : sessions,
+    [sessions, activeProgram, scopedSkillIds, drillLookup]
+  );
 
   const sessionsInWindow = useMemo(
-    () => filterSessionsByScope(sessions, drillLookup, timeframe, modality),
-    [sessions, drillLookup, timeframe, modality]
+    () =>
+      filterSessionsByScope(scopedSessions, drillLookup, timeframe, modality),
+    [scopedSessions, drillLookup, timeframe, modality]
   );
 
   const sessionsAllTimeForModality = useMemo(
-    () => filterSessionsByScope(sessions, drillLookup, "all", modality),
-    [sessions, drillLookup, modality]
+    () => filterSessionsByScope(scopedSessions, drillLookup, "all", modality),
+    [scopedSessions, drillLookup, modality]
   );
 
   const matchesInWindow = useMemo(
@@ -95,33 +136,34 @@ export function StatsView({
   );
 
   const priorityCompliance = useMemo(
-    () => computePriorityCompliance(skills, sessionsInWindow, modality),
-    [skills, sessionsInWindow, modality]
+    () => computePriorityCompliance(scopedSkills, sessionsInWindow, modality),
+    [scopedSkills, sessionsInWindow, modality]
   );
 
   const timeRepartition = useMemo(
-    () => computeTimeRepartition(skills, sessionsInWindow),
-    [skills, sessionsInWindow]
+    () => computeTimeRepartition(scopedSkills, sessionsInWindow),
+    [scopedSkills, sessionsInWindow]
   );
 
   const healthMatrix = useMemo(
-    () => computeSkillHealthMatrix(skills, sessions, modality),
-    [skills, sessions, modality]
+    () => computeSkillHealthMatrix(scopedSkills, scopedSessions, modality),
+    [scopedSkills, scopedSessions, modality]
   );
 
   const radar = useMemo(
-    () => computeSkillRadar(skills, sessions, timeframe, modality),
-    [skills, sessions, timeframe, modality]
+    () =>
+      computeSkillRadar(scopedSkills, scopedSessions, timeframe, modality),
+    [scopedSkills, scopedSessions, timeframe, modality]
   );
 
   const errorCauses = useMemo(
-    () => computeErrorCauseAnalytics(skills, sessionsInWindow),
-    [skills, sessionsInWindow]
+    () => computeErrorCauseAnalytics(scopedSkills, sessionsInWindow),
+    [scopedSkills, sessionsInWindow]
   );
 
   const drillMomentum = useMemo(
-    () => computeDrillMomentum(skills, sessionsInWindow, modality),
-    [skills, sessionsInWindow, modality]
+    () => computeDrillMomentum(scopedSkills, sessionsInWindow, modality),
+    [scopedSkills, sessionsInWindow, modality]
   );
 
   const matchForm = useMemo(
@@ -200,6 +242,15 @@ export function StatsView({
           </div>
         </div>
 
+        {onSelectProgram && (
+          <ProgramSwitcher
+            programs={programs}
+            activeProgramId={activeProgram?.id ?? null}
+            onSelectProgram={onSelectProgram}
+            onManagePrograms={onManagePrograms}
+          />
+        )}
+
         {/* Modality filter pills */}
         <div className="flex gap-1.5 overflow-x-auto pb-0.5 hide-scrollbar">
           {modalityOptions.map((mod) => (
@@ -257,7 +308,7 @@ export function StatsView({
 
       {tab === "drills" && (
         <SkillsDrillsTab
-          skills={skills}
+          skills={scopedSkills}
           sessionsInWindow={sessionsInWindow}
           radar={radar}
           errorCauses={errorCauses}
@@ -273,6 +324,8 @@ export function StatsView({
           form={matchForm}
           contexts={matchContexts}
           scoringProfile={scoringProfile}
+          targetMatchAverage={activeProgram?.targetMatchAverage ?? null}
+          targetHighRun={activeProgram?.targetHighRun ?? null}
         />
       )}
     </div>

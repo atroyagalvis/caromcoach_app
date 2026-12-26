@@ -12,6 +12,7 @@ import type {
   ExportBundleKind,
   MatchRecord,
   Skill,
+  TrainingProgram,
   TrainingSession,
 } from "../types.ts";
 import {
@@ -27,6 +28,7 @@ import { copyJsonToClipboard, saveJsonFile } from "../lib/fileTransfer.ts";
 
 interface DataTransferModalProps {
   skills: Skill[];
+  programs?: TrainingProgram[];
   sessions: TrainingSession[];
   matches: MatchRecord[];
   onClose: () => void;
@@ -35,6 +37,7 @@ interface DataTransferModalProps {
 
 export function DataTransferModal({
   skills,
+  programs = [],
   sessions,
   matches,
   onClose,
@@ -55,8 +58,8 @@ export function DataTransferModal({
 
   const parseResult = useMemo(() => {
     if (!rawJson.trim()) return null;
-    return parseAndValidateImport(rawJson, skills, sessions, matches);
-  }, [rawJson, skills, sessions, matches]);
+    return parseAndValidateImport(rawJson, skills, sessions, matches, programs);
+  }, [rawJson, skills, sessions, matches, programs]);
 
   const totalDrills = useMemo(
     () => skills.reduce((sum, s) => sum + s.drills.length, 0),
@@ -122,6 +125,7 @@ export function DataTransferModal({
         `${res.skillsUpserted} skills`,
         `${res.drillsUpserted} drills`,
       ];
+      if (res.programsUpserted > 0) parts.push(`${res.programsUpserted} programs`);
       if (res.sessionsInserted > 0) parts.push(`${res.sessionsInserted} sessions`);
       if (res.matchesInserted > 0) parts.push(`${res.matchesInserted} matches`);
       const ignoredNote =
@@ -219,8 +223,9 @@ export function DataTransferModal({
                   Export Syllabus JSON
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  {skills.length} skills · {totalDrills} drills — ideal for
-                  editing on PC or sharing between devices.
+                  {skills.length} skills · {totalDrills} drills
+                  {programs.length > 0 ? ` · ${programs.length} programs` : ""}{" "}
+                  — ideal for editing on PC or sharing between devices.
                 </p>
               </div>
               <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
@@ -400,6 +405,18 @@ export function DataTransferModal({
                       </div>
                     )}
                   </div>
+                  {(parseResult.preview.newPrograms > 0 ||
+                    parseResult.preview.updatedPrograms > 0) && (
+                    <div className="bg-white p-2.5 rounded-xl border border-slate-100 col-span-2">
+                      <div className="text-slate-400 text-[10px] font-bold uppercase">
+                        Training Programs
+                      </div>
+                      <div className="font-bold text-slate-900">
+                        +{parseResult.preview.newPrograms} new ·{" "}
+                        {parseResult.preview.updatedPrograms} update
+                      </div>
+                    </div>
+                  )}
                   {parseResult.preview.kind === "full_backup" && (
                     <>
                       <div className="bg-white p-2.5 rounded-xl border border-slate-100">

@@ -81,17 +81,33 @@ interface CandidateDrill {
 export function getOfflineRecommendations(
   skills: Skill[],
   history: TrainingSession[],
-  options: { count?: number; now?: number; modality?: string | null } = {}
+  options: {
+    count?: number;
+    now?: number;
+    modality?: string | null;
+    skillId?: string | null;
+    sessionDrillIds?: string[];
+    masteryThreshold?: number;
+  } = {}
 ): DrillRecommendation[] {
   const count = options.count ?? 3;
   const now = options.now ?? Date.now();
   const modality = options.modality ?? null;
+  const masteryThreshold = options.masteryThreshold ?? MASTERY_THRESHOLD;
+  const scopedSkillId = options.skillId ?? null;
+  const sessionDrillIds = options.sessionDrillIds ?? [];
+  const sessionDrillSet = new Set(sessionDrillIds);
+  const lastSessionDrillId =
+    sessionDrillIds.length > 0
+      ? sessionDrillIds[sessionDrillIds.length - 1]
+      : null;
 
   const allPairs: Array<{ skill: Skill; drill: DrillSummary }> = [];
   const activeSkillsSet = new Set<Skill>();
 
   for (const skill of skills) {
     if (skill.archivedAt !== null) continue;
+    if (scopedSkillId && skill.id !== scopedSkillId) continue;
     for (const drill of skill.drills) {
       if (drill.archivedAt !== null) continue;
       if (!drillMatchesModality(drill, modality)) continue;
@@ -194,18 +210,25 @@ export function getOfflineRecommendations(
     let isMastered = false;
     if (mastery === null) {
       headroom = 0.72;
-    } else if (mastery >= MASTERY_THRESHOLD) {
+    } else if (mastery >= masteryThreshold) {
       isMastered = true;
       headroom = 0.15;
     } else {
       headroom = clamp(1 - mastery, 0.18, 1);
     }
 
+    const doneInCurrentSession = sessionDrillSet.has(drill.id);
+    const isLastInCurrentSession = lastSessionDrillId === drill.id;
+
     let recencyMultiplier = 1.0;
     let isOverdueMaintenance = false;
 
     if (isImmediateRetryZero) {
       recencyMultiplier = 1.3;
+    } else if (isLastInCurrentSession) {
+      recencyMultiplier = 0.08;
+    } else if (doneInCurrentSession) {
+      recencyMultiplier = 0.18;
     } else if (isSameDayRepeat) {
       recencyMultiplier = 0.15;
     } else if (daysSinceLast !== null) {
@@ -249,6 +272,14 @@ export function getOfflineRecommendations(
       tag = "retry";
       durationMinutes = 15;
       reason = "Retry after a 0 score to lock in your baseline";
+    } else if (doneInCurrentSession && allPairs.length === 1) {
+      tag = isMastered ? "maintenance" : "progression";
+      durationMinutes = 15;
+      reason = `Only active drill in ${skill.name} — run another set`;
+    } else if (doneInCurrentSession) {
+      tag = isMastered ? "maintenance" : "progression";
+      durationMinutes = 15;
+      reason = `Already practiced this session — repeat for reinforcement`;
     } else if (isOverdueMaintenance && daysSinceLast !== null) {
       tag = "maintenance";
       durationMinutes = 10;
@@ -342,4 +373,30 @@ export function getOfflineRecommendations(
     tag: c.tag,
     score: Number(c.compositeScore.toFixed(3)),
   }));
+}
+
+/**
+ * Recommends the next most appropriate drill(s) strictly within a single
+ * skill during an active skill training session.
+ */
+export function getNextDrillForSkill(
+  skills: Skill[],
+  history: TrainingSession[],
+  skillId: string,
+  options: {
+    count?: number;
+    now?: number;
+    modality?: string | null;
+    sessionDrillIds?: string[];
+    masteryThreshold?: number;
+  } = {}
+): DrillRecommendation[] {
+  return getOfflineRecommendations(skills, history, {
+    count: options.count ?? 3,
+    now: options.now,
+    modality: options.modality ?? null,
+    skillId,
+    sessionDrillIds: options.sessionDrillIds ?? [],
+    masteryThreshold: options.masteryThreshold,
+  });
 }

@@ -26,6 +26,7 @@ import {
   compressImageFile,
   shouldPreferNativeCameraCapture,
 } from "../lib/imageUtils.ts";
+import { sanitizeUnsignedIntInput } from "../lib/matches.ts";
 import { CameraCaptureModal } from "./CameraCaptureModal.tsx";
 
 interface DrillFormModalProps {
@@ -58,9 +59,11 @@ export function DrillFormModal({
   const [evaluationType, setEvaluationType] = useState<EvaluationType>(
     drill?.evaluationType ?? "success_rate"
   );
-  const [targetValue, setTargetValue] = useState(drill?.targetValue ?? 7);
-  const [attemptsPerSet, setAttemptsPerSet] = useState(
-    drill?.attemptsPerSet ?? 10
+  const [targetValueInput, setTargetValueInput] = useState(
+    String(drill?.targetValue ?? 7)
+  );
+  const [attemptsPerSetInput, setAttemptsPerSetInput] = useState(
+    String(drill?.attemptsPerSet ?? 10)
   );
   const [modalities, setModalities] = useState<string[]>(() => {
     if (drill) return drill.modalities;
@@ -172,16 +175,30 @@ export function DrillFormModal({
       return;
     }
 
+    const parsedTarget = targetValueInput.trim()
+      ? Number.parseInt(targetValueInput.trim(), 10)
+      : NaN;
+    if (!Number.isFinite(parsedTarget) || parsedTarget < 1) {
+      setError("Target value must be at least 1.");
+      return;
+    }
+
+    let safeAttempts: number | null = null;
+    if (evaluationType === "success_rate") {
+      const parsedAttempts = attemptsPerSetInput.trim()
+        ? Number.parseInt(attemptsPerSetInput.trim(), 10)
+        : NaN;
+      if (!Number.isFinite(parsedAttempts) || parsedAttempts < 1) {
+        setError("Attempts per set must be at least 1.");
+        return;
+      }
+      safeAttempts = parsedAttempts;
+    }
+
     setSaving(true);
     setError(null);
     try {
-      const safeTarget = Number.isFinite(targetValue)
-        ? Math.max(1, targetValue)
-        : 1;
-      const safeAttempts =
-        evaluationType === "success_rate"
-          ? Math.max(1, Number.isFinite(attemptsPerSet) ? attemptsPerSet : 10)
-          : null;
+      const safeTarget = Math.max(1, parsedTarget);
 
       if (isEditing) {
         await updateDrill({
@@ -405,11 +422,15 @@ export function DrillFormModal({
                   Attempts / Set
                 </label>
                 <input
-                  type="number"
-                  min={1}
-                  value={attemptsPerSet}
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  placeholder="10"
+                  value={attemptsPerSetInput}
                   onChange={(e) =>
-                    setAttemptsPerSet(parseInt(e.target.value, 10) || 1)
+                    setAttemptsPerSetInput(
+                      sanitizeUnsignedIntInput(e.target.value)
+                    )
                   }
                   className="w-full border border-slate-200 rounded-xl p-3 text-sm focus:border-blue-500 outline-none"
                 />
@@ -420,11 +441,13 @@ export function DrillFormModal({
                 Target Value
               </label>
               <input
-                type="number"
-                min={1}
-                value={targetValue}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                placeholder="7"
+                value={targetValueInput}
                 onChange={(e) =>
-                  setTargetValue(parseInt(e.target.value, 10) || 1)
+                  setTargetValueInput(sanitizeUnsignedIntInput(e.target.value))
                 }
                 className="w-full border border-slate-200 rounded-xl p-3 text-sm focus:border-blue-500 outline-none"
               />

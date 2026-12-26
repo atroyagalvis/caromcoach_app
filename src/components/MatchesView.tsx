@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Plus, Swords, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, Plus, Swords, Trash2, UserPlus, X } from "lucide-react";
 import {
   GAME_MODALITIES,
   MATCH_OUTCOMES,
@@ -9,55 +9,133 @@ import {
   type MatchType,
 } from "../types.ts";
 import { addMatch, deleteMatch } from "../db/repository.ts";
+import {
+  extractPastAdversaries,
+  resolveAdversaryName,
+  sanitizeUnsignedIntInput,
+  validateMatchNumericInputs,
+} from "../lib/matches.ts";
 
 interface MatchesViewProps {
   matches: MatchRecord[];
+  defaultModality?: string | null;
   onMatchesChanged: () => Promise<void> | void;
 }
 
 const MODALITIES = GAME_MODALITIES;
 const TABLE_SIZES = ["2.8m", "3.1m"];
 const LEVELS = ["Beginner", "Intermediate", "Advanced", "Pro"];
+const NEW_ADVERSARY_OPTION = "__new__";
 
-export function MatchesView({ matches, onMatchesChanged }: MatchesViewProps) {
+export function MatchesView({
+  matches,
+  defaultModality = null,
+  onMatchesChanged,
+}: MatchesViewProps) {
   const [showAdd, setShowAdd] = useState(false);
   const [saving, setSaving] = useState(false);
   const [limitCount, setLimitCount] = useState(20);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const [advName, setAdvName] = useState("");
+  const pastAdversaries = useMemo(
+    () => extractPastAdversaries(matches),
+    [matches]
+  );
+
+  const [adversarySelection, setAdversarySelection] = useState<string>("");
+  const [newAdvName, setNewAdvName] = useState("");
   const [advLevel, setAdvLevel] = useState("Intermediate");
-  const [gameModality, setGameModality] = useState("Libre");
+  const [gameModality, setGameModality] = useState(
+    defaultModality && (MODALITIES as readonly string[]).includes(defaultModality)
+      ? defaultModality
+      : "Libre"
+  );
+
+  useEffect(() => {
+    if (
+      !showAdd &&
+      defaultModality &&
+      (MODALITIES as readonly string[]).includes(defaultModality)
+    ) {
+      setGameModality(defaultModality);
+    }
+  }, [defaultModality, showAdd]);
   const [tableSize, setTableSize] = useState("2.8m");
-  const [setsPlayed, setSetsPlayed] = useState(1);
-  const [points, setPoints] = useState(0);
-  const [highRun, setHighRun] = useState(0);
+  const [inningsInput, setInningsInput] = useState("");
+  const [pointsInput, setPointsInput] = useState("");
+  const [highRunInput, setHighRunInput] = useState("");
   const [matchType, setMatchType] = useState<MatchType>("Friendly");
   const [outcome, setOutcome] = useState<MatchOutcome | null>(null);
   const [notes, setNotes] = useState("");
 
+  const isEnteringNewAdversary =
+    pastAdversaries.length === 0 ||
+    adversarySelection === NEW_ADVERSARY_OPTION;
+
+  const parsedPointsPreview = pointsInput
+    ? Number.parseInt(pointsInput, 10)
+    : 0;
+  const parsedHighRunPreview = highRunInput
+    ? Number.parseInt(highRunInput, 10)
+    : 0;
+  const showHighRunWarning =
+    highRunInput !== "" &&
+    pointsInput !== "" &&
+    parsedHighRunPreview > parsedPointsPreview;
+
+  function handleAdversarySelectChange(value: string) {
+    setAdversarySelection(value);
+    setErrorMessage(null);
+    if (value && value !== NEW_ADVERSARY_OPTION) {
+      const matched = pastAdversaries.find((a) => a.name === value);
+      if (matched) {
+        setAdvLevel(matched.lastLevel);
+      }
+      setNewAdvName("");
+    }
+  }
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    if (!advName.trim()) return;
+    const rawAdversary = isEnteringNewAdversary
+      ? newAdvName
+      : adversarySelection;
+    const resolvedName = resolveAdversaryName(rawAdversary, pastAdversaries);
+    if (!resolvedName) {
+      setErrorMessage("Please select an adversary or enter a new name.");
+      return;
+    }
+
+    const numericValidation = validateMatchNumericInputs({
+      inningsInput,
+      pointsInput,
+      highRunInput,
+    });
+    if (!numericValidation.ok) {
+      setErrorMessage(numericValidation.error ?? "Invalid match scores.");
+      return;
+    }
+
     setSaving(true);
     setErrorMessage(null);
     try {
       await addMatch({
         gameModality,
         tableSize,
-        adversaryName: advName,
+        adversaryName: resolvedName,
         adversaryLevel: advLevel,
-        setsPlayed,
-        pointsScored: points,
-        highRun,
+        setsPlayed: numericValidation.innings,
+        pointsScored: numericValidation.points,
+        highRun: numericValidation.highRun,
         outcome,
         matchType,
         notes,
       });
-      setAdvName("");
-      setPoints(0);
-      setHighRun(0);
-      setSetsPlayed(1);
+      setAdversarySelection("");
+      setNewAdvName("");
+      setInningsInput("");
+      setPointsInput("");
+      setHighRunInput("");
       setOutcome(null);
       setMatchType("Friendly");
       setNotes("");
@@ -151,16 +229,52 @@ export function MatchesView({ matches, onMatchesChanged }: MatchesViewProps) {
 
             <div>
               <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1 block">
-                Adversary Name
+                Adversary
               </label>
-              <input
-                type="text"
-                value={advName}
-                onChange={(e) => setAdvName(e.target.value)}
-                required
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                placeholder="e.g. Jean Dupont"
-              />
+              {pastAdversaries.length > 0 && (
+                <select
+                  value={adversarySelection}
+                  onChange={(e) => handleAdversarySelectChange(e.target.value)}
+                  required={!isEnteringNewAdversary}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-3 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                >
+                  <option value="">Select a past adversary...</option>
+                  <optgroup label="Past Adversaries">
+                    {pastAdversaries.map((adv) => (
+                      <option key={adv.name} value={adv.name}>
+                        {adv.name} ({adv.lastLevel} · {adv.matchCount}{" "}
+                        {adv.matchCount === 1 ? "match" : "matches"})
+                      </option>
+                    ))}
+                  </optgroup>
+                  <option value={NEW_ADVERSARY_OPTION}>
+                    + New adversary...
+                  </option>
+                </select>
+              )}
+
+              {isEnteringNewAdversary && (
+                <div
+                  className={
+                    pastAdversaries.length > 0 ? "mt-2 relative" : "relative"
+                  }
+                >
+                  {pastAdversaries.length > 0 && (
+                    <UserPlus className="w-4 h-4 text-blue-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  )}
+                  <input
+                    type="text"
+                    value={newAdvName}
+                    onChange={(e) => setNewAdvName(e.target.value)}
+                    required
+                    autoFocus={pastAdversaries.length > 0}
+                    className={`w-full bg-slate-50 border border-slate-200 rounded-xl py-3 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none ${
+                      pastAdversaries.length > 0 ? "pl-10 pr-4" : "px-4"
+                    }`}
+                    placeholder="Enter new adversary name (e.g. Jean Dupont)"
+                  />
+                </div>
+              )}
             </div>
 
             <div>
@@ -180,43 +294,67 @@ export function MatchesView({ matches, onMatchesChanged }: MatchesViewProps) {
               </select>
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1 block">
-                  Innings
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  value={setsPlayed}
-                  onChange={(e) => setSetsPlayed(Number(e.target.value) || 1)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-3 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                />
+            <div className="space-y-2">
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1 block">
+                    Innings *
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    required
+                    placeholder="e.g. 20"
+                    value={inningsInput}
+                    onChange={(e) =>
+                      setInningsInput(sanitizeUnsignedIntInput(e.target.value))
+                    }
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-3 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1 block">
+                    Points
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    placeholder="0"
+                    value={pointsInput}
+                    onChange={(e) =>
+                      setPointsInput(sanitizeUnsignedIntInput(e.target.value))
+                    }
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-3 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1 block">
+                    High Run
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    placeholder="0"
+                    value={highRunInput}
+                    onChange={(e) =>
+                      setHighRunInput(sanitizeUnsignedIntInput(e.target.value))
+                    }
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-3 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1 block">
-                  Points
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={points}
-                  onChange={(e) => setPoints(Number(e.target.value) || 0)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-3 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1 block">
-                  High Run
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={highRun}
-                  onChange={(e) => setHighRun(Number(e.target.value) || 0)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-3 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                />
-              </div>
+              {showHighRunWarning && (
+                <div className="flex items-center gap-1.5 text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                  <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+                  <span>
+                    High run ({parsedHighRunPreview}) is greater than total
+                    points ({parsedPointsPreview}).
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-3">
